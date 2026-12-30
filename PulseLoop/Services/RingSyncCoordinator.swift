@@ -341,12 +341,18 @@ final class RingSyncCoordinator {
 
     /// When the last raw-temperature burst ended, successful or not.
     private var lastRawTemperatureAt: Date?
+    /// The ring has logged a temperature since the last burst, so the next logged heart rate starts one.
+    private var rawTemperatureDue = false
     private var ringLoggedObserver: NSObjectProtocol?
 
     /// Raw-temperature mode has no ring-side schedule to enable, so the ring's own log announcements
-    /// are the clock: one burst each time it logs a temperature (`0x73 0x27`, every 30 min), or on a
-    /// logged heart rate (`0x73 0x01`) when no temperature announcement has come for a while. These
-    /// arrive as BLE notifications, which also wake the app in the background.
+    /// are the clock. The ring logs a temperature (`0x73 0x27`) ten seconds past each half hour — in the
+    /// middle of its own heart-rate measurement, which `a1 04` would interrupt (observed: the ring then
+    /// redoes it and logs it thirty seconds late). So that announcement only marks a burst as due; the
+    /// burst starts on the logged heart rate that follows (`0x73 0x01`, twelve seconds later), when the
+    /// optical sensor is free until the next five-minute mark. A logged heart rate also starts one when
+    /// no burst has run for a while. These arrive as BLE notifications, which also wake the app in the
+    /// background.
     private func observeRingLoggedReadings() {
         guard ringLoggedObserver == nil else { return }
         ringLoggedObserver = NotificationCenter.default.addObserver(
@@ -361,13 +367,18 @@ final class RingSyncCoordinator {
 
     private func takeScheduledRawTemperature(trigger subtype: UInt8) async {
         guard ColmiRawTemperature.isEnabled, client.state == .connected else { return }
+        if subtype == ColmiCommandID.notifNewTemperature {
+            rawTemperatureDue = true
+            return
+        }
         let sinceLast = lastRawTemperatureAt.map { Date().timeIntervalSince($0) } ?? .infinity
-        let due = subtype == ColmiCommandID.notifNewTemperature
-            ? sinceLast >= ColmiRawTemperature.minimumAutoInterval
-            : sinceLast >= ColmiRawTemperature.fallbackAutoInterval
+        let due = (rawTemperatureDue && sinceLast >= ColmiRawTemperature.minimumAutoInterval)
+            || sinceLast >= ColmiRawTemperature.fallbackAutoInterval
         guard due else { return }
         // `a1 04` stops whatever the ring is measuring, so never start one over a sync or a measurement.
+        // A burst skipped here stays due and goes on the next logged heart rate, five minutes later.
         guard !isSyncing, !workoutHRActive, vitalState(.temperature) != .measuring else { return }
+        rawTemperatureDue = false
         // A BLE notification wakes a backgrounded app for only a few seconds; the burst needs about
         // twelve. Ask for the time explicitly so a locked phone at night finishes it — and, above all,
         // sends the stop, or the ring's sensor stays on.

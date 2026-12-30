@@ -22,7 +22,7 @@ import Foundation
 /// ## What the mode does
 ///
 /// With the setting on, an on-demand temperature measurement uses a short raw burst instead of
-/// `0x69 0x0b`, the app takes one such burst each time the ring logs its own half-hourly temperature
+/// `0x69 0x0b`, the app takes one such burst after each half-hourly temperature the ring logs
 /// (`0x73 0x27`), and the ring's converted history is no longer imported — so the temperature series
 /// holds real skin readings only.
 enum ColmiRawTemperature {
@@ -50,12 +50,11 @@ enum ColmiRawTemperature {
     /// Skin, not body: a cold finger reads in the mid-twenties.
     static let plausibleRange: ClosedRange<Double> = 15...45
 
-    /// An automatic burst is skipped if one ran less than this long ago. Short, so that bursts lock
-    /// onto the ring's own half-hour marks (`0x73 0x27` arrives about ten seconds past :00 and :30)
-    /// even when the first one was taken off-schedule.
+    /// A burst marked due by `0x73 0x27` is skipped if one ran less than this long ago. Short, so that
+    /// bursts lock onto the ring's own half-hour marks even when the first one was taken off-schedule.
     static let minimumAutoInterval: TimeInterval = 10 * 60
     /// With no burst for this long — a missed `0x73 0x27` — a logged heart rate (`0x73 0x01`, every
-    /// five minutes) triggers one instead. Longer than a half hour so it never pre-empts the mark.
+    /// five minutes) starts one anyway. Longer than a half hour so it never pre-empts the mark.
     static let fallbackAutoInterval: TimeInterval = 40 * 60
 
     /// Posted (main actor) when the ring reports it has just logged a reading. `object` is the `0x73`
