@@ -24,13 +24,21 @@ final class ColmiCoordinator: WearableCoordinator {
         return false
     }
 
-    let capabilities: Set<WearableCapability> = [
-        .heartRate, .spo2, .steps, .sleep, .battery,
-        .remSleep, .stress, .hrv, .temperature,
-        .manualHeartRate, .realtimeHeartRate, .realtimeSteps,
-        .findDevice, .powerOff, .factoryReset,
-        .measurementInterval, .spo2History,
-    ]
+    /// The raw-sensor modes each add an on-demand measurement the stock protocol lacks, so their
+    /// "Measure" buttons in Vitals appear only while the matching setting is on. Read when the driver
+    /// is installed, hence the "reconnect the ring" note next to the toggles.
+    var capabilities: Set<WearableCapability> {
+        var caps: Set<WearableCapability> = [
+            .heartRate, .spo2, .steps, .sleep, .battery,
+            .remSleep, .stress, .hrv, .temperature,
+            .manualHeartRate, .realtimeHeartRate, .realtimeSteps,
+            .findDevice, .powerOff, .factoryReset,
+            .measurementInterval, .spo2History,
+        ]
+        if ColmiRawTemperature.isEnabled { caps.insert(.manualTemperature) }
+        if ColmiRawOxygen.isEnabled { caps.insert(.manualSpo2) }
+        return caps
+    }
 
     let iconSystemName = "circle.circle.fill"
 
