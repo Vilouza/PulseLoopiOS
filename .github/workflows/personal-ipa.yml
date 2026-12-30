@@ -59,6 +59,23 @@ jobs:
             echo "::error::Archive did not produce $APP"
             exit 1
           fi
+          # The archive is unsigned, so it carries no entitlements and a sideloading tool has nothing
+          # to carry over: Apple Health then never shows its permission sheet. Ad-hoc sign with the
+          # HealthKit entitlement so the re-signing tool can see it and request it for the app ID.
+          cat > build/healthkit.entitlements <<'PLIST'
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+          	<key>com.apple.developer.healthkit</key>
+          	<true/>
+          </dict>
+          </plist>
+          PLIST
+          find "$APP" -depth \( -name '*.framework' -o -name '*.dylib' -o -name '*.appex' \) -print0 |
+            while IFS= read -r -d '' nested; do codesign --force --sign - "$nested"; done
+          codesign --force --sign - --entitlements build/healthkit.entitlements "$APP"
+          codesign -d --entitlements - "$APP" | head -n 12
           mkdir -p build/Payload
           cp -r "$APP" build/Payload/
           cd build && zip -qr "PulseLoop-raw-temperature-${GITHUB_SHA::7}.ipa" Payload
