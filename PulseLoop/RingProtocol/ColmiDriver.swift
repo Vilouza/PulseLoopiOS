@@ -56,7 +56,19 @@ final class ColmiDriver: WearableDriver {
         return ingestNormal(data)
     }
 
+    /// Raw-oxygen mode: follows the `c5` sample stream (`ColmiRawOxygen`).
+    private var rawOxygen = ColmiRawOxygen.Tracker()
+
     private func ingestNormal(_ data: Data) -> [RingDecodedEvent] {
+        var rawOxygenEvents: [RingDecodedEvent] = []
+        if ColmiRawOxygen.isEnabled {
+            if let percent = rawOxygen.observe(data) {
+                rawOxygenEvents = [.spo2Result(value: percent, timestamp: Date())]
+            }
+            // The stream is 25 frames a second for the length of every optical measurement; nothing
+            // downstream wants them one by one.
+            if data.first == ColmiRawOxygen.command { return rawOxygenEvents }
+        }
         // History opcodes are day/paging-stateful — let the engine decode + advance the machine.
         if let op = data.first, ColmiSyncEngine.isHistoryOpcode(op) {
             return engine.handleHistoryFrame(data)
@@ -75,7 +87,7 @@ final class ColmiDriver: WearableDriver {
         if data.first == ColmiCommandID.realtimeHeartRate {
             engine.observedRealtimeHeartRate()
         }
-        return events
+        return events + rawOxygenEvents
     }
 
     /// Accumulate V2 notifications until a full `0xbc` frame (length + 6 bytes) is present, then decode.

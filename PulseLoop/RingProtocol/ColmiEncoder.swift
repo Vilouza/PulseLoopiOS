@@ -103,6 +103,19 @@ struct ColmiEncoder {
         ]
     }
 
+    /// Debug sample stream (`ColmiRawOxygen`): `c5 01` on, `c5 00` off.
+    func rawSampleStream(enable: Bool) -> [UInt8] {
+        [ColmiRawOxygen.command, enable ? ColmiRawOxygen.streamOn : ColmiRawOxygen.streamOff]
+    }
+
+    /// On-demand SpO2 measurement, `69 03` / `6a 03` — only used in raw-oxygen mode, where the sample
+    /// stream carries the unfiltered value. Sent once: a repeated `69` restarts the measurement.
+    func rawOxygenMeasurement(enable: Bool) -> [UInt8] {
+        enable
+            ? [ColmiCommandID.manualHeartRate, ColmiRawOxygen.readingType]
+            : [ColmiCommandID.realtimeStop, ColmiRawOxygen.readingType]
+    }
+
     func realtimeHeartRate(enable: Bool) -> [UInt8] {
         [ColmiCommandID.realtimeHeartRate, enable ? 0x01 : 0x02]
     }

@@ -27,6 +27,7 @@ struct MeasurementSettingsView: View {
     @State private var saveStatus: String?
     /// Applies immediately (not part of the Save draft): it changes how the app measures, not a ring setting.
     @AppStorage(ColmiRawTemperature.defaultsKey) private var rawTemperature = false
+    @AppStorage(ColmiRawOxygen.defaultsKey) private var rawOxygen = false
 
     private var capabilities: Set<WearableCapability> {
         MetricsService.activeCapabilities(context: modelContext, ble: ble)
@@ -80,14 +81,17 @@ struct MeasurementSettingsView: View {
 
         if capabilities.contains(.temperature), ble.activeDeviceType == .colmiR02 {
             SettingsGroup(
-                header: String(localized: "Raw skin temperature"),
+                header: String(localized: "Raw sensor readings"),
                 footer: String(localized: """
-                    Reads the temperature sensor directly instead of the ring's converted value: on \
-                    demand, and each time the ring logs a temperature while it is connected. The ring's \
-                    own temperature history is no longer imported. Verified on Yawell R21 only.
+                    Temperature: reads the sensor directly instead of the ring's converted value, on \
+                    demand and each time the ring logs a temperature. Blood oxygen: records the value \
+                    before the ring's own filtering, each time the ring measures it and on demand. Both \
+                    only work while the ring is connected, and the ring's own history for that metric is \
+                    no longer imported. Reconnect the ring after changing these. Verified on Yawell R21 only.
                     """)
             ) {
-                FormToggleRow(title: String(localized: "Use raw sensor readings"), isOn: $rawTemperature)
+                FormToggleRow(title: String(localized: "Raw skin temperature"), isOn: $rawTemperature)
+                FormToggleRow(title: String(localized: "Raw blood oxygen (SpO₂)"), isOn: $rawOxygen)
             }
         }
 

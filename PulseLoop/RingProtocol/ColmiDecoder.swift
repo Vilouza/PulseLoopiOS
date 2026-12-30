@@ -33,6 +33,10 @@ struct ColmiDecoder {
             if let vital = ColmiCommandID.spotVital(readingType: v[1]) {
                 return Self.decodeSpotVital(vital, errorCode: v[2], raw: Int(v[3]), now: now)
             }
+            // An SpO2 run (`69 03`, raw-oxygen mode) carries a percentage in the value byte, not a bpm:
+            // `ColmiRawOxygen.Tracker` reads it in the driver. Without this it would decode as a 99 bpm
+            // heart-rate sample.
+            if v[1] == ColmiRawOxygen.readingType { return [] }
             // 69 <?> <errorCode> <bpm>. errorCode: 0=ok, else worn-incorrectly/temporary.
             // The manual measurement is a *continuous stream* that warms up emitting bpm 0 for ~25s
             // before real readings — so a 0 with no error is warm-up, NOT a terminal "no reading".
@@ -258,6 +262,9 @@ struct ColmiDecoder {
         }
         switch v[1] {
         case ColmiCommandID.bigDataSpo2:
+            // Raw mode keeps the SpO2 series to unfiltered readings: the ring's history (low readings
+            // replaced, failed ones invented) is not imported.
+            guard !ColmiRawOxygen.isEnabled else { return [] }
             return decodeSpo2(v, calendar: calendar)
         case ColmiCommandID.bigDataSleep:
             return decodeSleep(v, calendar: calendar)

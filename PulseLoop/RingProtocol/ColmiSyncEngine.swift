@@ -86,6 +86,8 @@ final class ColmiSyncEngine: RingSyncEngine {
             rawTemperatureActive = false
             encoder.rawSensorStream(enable: false).forEach { writer?.enqueue(Data($0)) }
         }
+        rawOxygenMeasurementActive = false
+        syncRawSampleStream()
         // Enable all-day measurement so the ring actually accumulates data the history sync can
         // return (without these, the metric history comes back empty). The exact intervals/toggles come
         // from the user's persisted config (defaulting to all-on / 5-min HR until the coordinator pushes
@@ -484,11 +486,42 @@ final class ColmiSyncEngine: RingSyncEngine {
 
     // Colmi has no instant single-SpO2 reading; SpO2 is an all-day background metric. A "spot" SpO2
     // fetches the all-day history (enabled on connect) so the latest sample surfaces.
+    //
+    // In raw-oxygen mode a spot SpO2 is a real measurement instead (`69 03`): the sample stream carries
+    // the unfiltered value, which the driver's `ColmiRawOxygen.Tracker` turns into the `.spo2Result`
+    // the coordinator is waiting for.
+    private var rawOxygenMeasurementActive = false
+
     func startSpO2() {
-        writer?.enqueue(encoder.bigDataSpo2())
+        guard ColmiRawOxygen.isEnabled else {
+            writer?.enqueue(encoder.bigDataSpo2())
+            return
+        }
+        rawOxygenMeasurementActive = true
+        writer?.enqueue(Data(encoder.rawSampleStream(enable: true)))
+        writer?.enqueue(Data(encoder.rawOxygenMeasurement(enable: true)))
     }
 
-    func stopSpO2() {}
+    func stopSpO2() {
+        guard rawOxygenMeasurementActive else { return }
+        rawOxygenMeasurementActive = false
+        manualHRActive = false   // `0x6A` stops the ring's whole realtime engine
+        writer?.enqueue(Data(encoder.rawOxygenMeasurement(enable: false)))
+    }
+
+    /// Keep the ring's debug sample stream in step with the raw-oxygen setting: on at every connect
+    /// while the setting is on (the ring drops it when it restarts), and switched off once after the
+    /// setting is turned off. Rings never armed are never sent the command.
+    private func syncRawSampleStream() {
+        let defaults = UserDefaults.standard
+        if ColmiRawOxygen.isEnabled {
+            writer?.enqueue(Data(encoder.rawSampleStream(enable: true)))
+            defaults.set(true, forKey: ColmiRawOxygen.armedDefaultsKey)
+        } else if defaults.bool(forKey: ColmiRawOxygen.armedDefaultsKey) {
+            writer?.enqueue(Data(encoder.rawSampleStream(enable: false)))
+            defaults.set(false, forKey: ColmiRawOxygen.armedDefaultsKey)
+        }
+    }
 
     func findDevice() {
         writer?.enqueue(Data(encoder.findDevice()))

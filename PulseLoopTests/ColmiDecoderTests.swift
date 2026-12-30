@@ -569,6 +569,83 @@ final class ColmiDecoderTests: XCTestCase {
         XCTAssertEqual(encoder.rawSensorStream(enable: true), [[0xa1, 0x04]])
         XCTAssertEqual(encoder.rawSensorStream(enable: false), [[0xa1, 0x05], [0xa1, 0x02]])
     }
+
+    // MARK: Raw blood oxygen (ColmiRawOxygen)
+
+    private let t0 = Date(timeIntervalSince1970: 2_000_000)
+
+    /// A `c5` sample frame: two light channels (LE) and the algorithm's current result in byte 11.
+    private func sampleFrame(channel1: Int, channel2: Int, result: UInt8) -> Data {
+        var content = [UInt8](repeating: 0, count: 12)
+        content[0] = 0xc5
+        content[1] = UInt8(channel1 & 0xff); content[2] = UInt8(channel1 >> 8)
+        content[3] = UInt8(channel2 & 0xff); content[4] = UInt8(channel2 >> 8)
+        content[11] = result
+        return ColmiPacket.frame(content)
+    }
+
+    /// The ring's own hourly measurement: samples stream, then `73 03` announces the logged reading.
+    /// The reading is the last value streamed, and it is handed out once.
+    func testRawOxygenIsTakenOnTheRingsLogAnnouncement() {
+        var tracker = ColmiRawOxygen.Tracker()
+        for (i, value) in [UInt8(0), 0, 96, 98, 97].enumerated() {
+            let frame = sampleFrame(channel1: 42_000, channel2: 48_700, result: value)
+            XCTAssertNil(tracker.observe(frame, now: t0.addingTimeInterval(Double(i))))
+        }
+        let announced = ColmiPacket.frame([0x73, 0x03])
+        XCTAssertEqual(tracker.observe(announced, now: t0.addingTimeInterval(6)), 97)
+        XCTAssertNil(tracker.observe(announced, now: t0.addingTimeInterval(7)))
+    }
+
+    /// Heart-rate measurements stream on the same opcode with one light channel and a bpm in byte 11
+    /// (R21: 61, 95, 68 bpm); they must never be read as SpO2.
+    func testRawOxygenIgnoresSingleChannelHeartRateSamples() {
+        var tracker = ColmiRawOxygen.Tracker()
+        XCTAssertNil(tracker.observe(sampleFrame(channel1: 9_510, channel2: 0, result: 95), now: t0))
+        XCTAssertNil(tracker.observe(ColmiPacket.frame([0x73, 0x03]), now: t0.addingTimeInterval(1)))
+    }
+
+    /// On demand (`69 03`): the ring's first reported value ends the run, with the stream's unfiltered
+    /// value. The run is reported once, however long the ring keeps streaming, and not again if the
+    /// ring also logs it (`73 03`).
+    func testRawOxygenOnDemandReportsTheStreamValueOnce() {
+        var tracker = ColmiRawOxygen.Tracker()
+        _ = tracker.observe(sampleFrame(channel1: 40_000, channel2: 49_000, result: 88), now: t0)
+        XCTAssertNil(tracker.observe(ColmiPacket.frame([0x69, 0x03, 0x00, 0x00]), now: t0), "warm-up")
+        XCTAssertEqual(tracker.observe(ColmiPacket.frame([0x69, 0x03, 0x00, 0x5e]), now: t0.addingTimeInterval(1)), 88)
+        _ = tracker.observe(sampleFrame(channel1: 40_000, channel2: 49_000, result: 89), now: t0.addingTimeInterval(2))
+        XCTAssertNil(tracker.observe(ColmiPacket.frame([0x69, 0x03, 0x00, 0x5e]), now: t0.addingTimeInterval(2)))
+        XCTAssertNil(tracker.observe(ColmiPacket.frame([0x73, 0x03]), now: t0.addingTimeInterval(3)))
+    }
+
+    /// With no stream value the ring's own reading is the fallback, and the `6a 03` acknowledgement
+    /// ends the run so the next one reports again.
+    func testRawOxygenOnDemandFallsBackToTheRingValue() {
+        var tracker = ColmiRawOxygen.Tracker()
+        XCTAssertEqual(tracker.observe(ColmiPacket.frame([0x69, 0x03, 0x00, 0x63]), now: t0), 99)
+        XCTAssertNil(tracker.observe(ColmiPacket.frame([0x6a, 0x03, 0x63]), now: t0.addingTimeInterval(5)))
+        XCTAssertEqual(tracker.observe(ColmiPacket.frame([0x69, 0x03, 0x00, 0x62]), now: t0.addingTimeInterval(10)), 98)
+    }
+
+    /// A stale stream value is not attached to an announcement that comes long after it.
+    func testRawOxygenDropsAStaleValue() {
+        var tracker = ColmiRawOxygen.Tracker()
+        _ = tracker.observe(sampleFrame(channel1: 40_000, channel2: 49_000, result: 97), now: t0)
+        XCTAssertNil(tracker.observe(ColmiPacket.frame([0x73, 0x03]), now: t0.addingTimeInterval(600)))
+    }
+
+    /// `69 03 00 63` is 99 % SpO2, not a 99 bpm heart-rate sample.
+    func testOxygenRunIsNotDecodedAsHeartRate() {
+        XCTAssertTrue(decoder.decodeNormal(ColmiPacket.frame([0x69, 0x03, 0x00, 0x63])).isEmpty)
+    }
+
+    func testRawOxygenCommands() {
+        let encoder = ColmiEncoder()
+        XCTAssertEqual(encoder.rawSampleStream(enable: true), [0xc5, 0x01])
+        XCTAssertEqual(encoder.rawSampleStream(enable: false), [0xc5, 0x00])
+        XCTAssertEqual(encoder.rawOxygenMeasurement(enable: true), [0x69, 0x03])
+        XCTAssertEqual(encoder.rawOxygenMeasurement(enable: false), [0x6a, 0x03])
+    }
 }
 
 /// A no-op command writer for driver tests.
