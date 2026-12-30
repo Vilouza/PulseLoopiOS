@@ -25,6 +25,8 @@ struct MeasurementSettingsView: View {
     @State private var temperatureEnabled = true
     @State private var loaded = false
     @State private var saveStatus: String?
+    /// Applies immediately (not part of the Save draft): it changes how the app measures, not a ring setting.
+    @AppStorage(ColmiRawTemperature.defaultsKey) private var rawTemperature = false
 
     private var capabilities: Set<WearableCapability> {
         MetricsService.activeCapabilities(context: modelContext, ble: ble)
@@ -73,6 +75,19 @@ struct MeasurementSettingsView: View {
             if capabilities.contains(.hrv) { FormToggleRow(title: "HRV", isOn: $hrvEnabled) }
             if capabilities.contains(.temperature) {
                 FormToggleRow(title: String(localized: "Skin temperature"), isOn: $temperatureEnabled)
+            }
+        }
+
+        if capabilities.contains(.temperature), ble.activeDeviceType == .colmiR02 {
+            SettingsGroup(
+                header: String(localized: "Raw skin temperature"),
+                footer: String(localized: """
+                    Reads the temperature sensor directly instead of the ring's converted value: on \
+                    demand, and each time the ring logs a temperature while it is connected. The ring's \
+                    own temperature history is no longer imported. Verified on Yawell R21 only.
+                    """)
+            ) {
+                FormToggleRow(title: String(localized: "Use raw sensor readings"), isOn: $rawTemperature)
             }
         }
 

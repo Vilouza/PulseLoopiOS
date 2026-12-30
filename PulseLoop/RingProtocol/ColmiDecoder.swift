@@ -74,6 +74,19 @@ struct ColmiDecoder {
         case ColmiCommandID.notification:
             return decodeNotification(v, now: now)
 
+        case ColmiCommandID.rawSensor:
+            // Raw-sensor stream (`ColmiRawTemperature`): only the temperature frame is used. It rides
+            // the spot-vital path, so it is dropped unless a temperature measurement is in flight.
+            switch v[1] {
+            case ColmiRawTemperature.temperatureFrame:
+                guard let celsius = ColmiRawTemperature.celsius(hi: v[2], lo: v[3]) else { return [] }
+                return [.spotVitalSample(vital: .temperature, value: celsius, timestamp: now)]
+            case ColmiRawTemperature.refusedFrame:
+                return [.spotVitalNoReading(vital: .temperature, timestamp: now)]   // ring thinks it is charging
+            default:
+                return []
+            }
+
         default:
             return [.commandAck(commandId: v[0])]
         }
@@ -253,6 +266,9 @@ struct ColmiDecoder {
             // as the main-sleep action (PulseLoopAndroid `ColmiDecoder.kt:337-341`).
             return decodeSleep(v, calendar: calendar)
         case ColmiCommandID.bigDataTemperature:
+            // Raw mode keeps the temperature series to real skin readings: the ring's converted (and,
+            // on some firmware, frozen) history is not imported.
+            guard !ColmiRawTemperature.isEnabled else { return [] }
             return decodeTemperature(v, calendar: calendar)
         default:
             return [.unknown(commandId: v[1], raw: data)]

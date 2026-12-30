@@ -178,7 +178,8 @@ final class HealthSyncService {
         if prefs.syncHeartRate { kinds.append(.heartRate) }
         if prefs.syncSpO2 { kinds.append(.spo2) }
         if prefs.syncHRV { kinds.append(.hrv) }
-        if prefs.syncTemperature { kinds.append(.temperature) }
+        // Raw skin readings (`ColmiRawTemperature`) are not body temperature; keep them out of Health.
+        if prefs.syncTemperature, !ColmiRawTemperature.isEnabled { kinds.append(.temperature) }
         if prefs.syncRespiratoryRate { kinds.append(.respiratoryRate) }
         if prefs.syncVO2Max { kinds.append(.vo2max) }
         if prefs.syncBloodSugar { kinds.append(.bloodSugar) }

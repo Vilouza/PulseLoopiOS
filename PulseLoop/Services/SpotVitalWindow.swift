@@ -22,9 +22,15 @@ struct SpotVitalWindow {
     private var vital: SpotVital?
     private var last: Double?
     private var lastAt: Date?
+    /// Set for a continuous stream (Colmi raw temperature): the run ends after this many readings and
+    /// settles on `ColmiRawTemperature.settled`, since the ring never goes quiet.
+    private var burstSamples: Int?
+    private var readings: [Double] = []
 
-    mutating func begin(_ vital: SpotVital) {
+    mutating func begin(_ vital: SpotVital, burstSamples: Int? = nil) {
         self.vital = vital
+        self.burstSamples = burstSamples
+        readings = []
         last = nil
         lastAt = nil
     }
@@ -33,6 +39,7 @@ struct SpotVitalWindow {
     @discardableResult
     mutating func collect(_ vital: SpotVital, value: Double, at time: Date) -> Bool {
         guard vital == self.vital, RingEventBridge.isPlausible(kind: vital.kind, value: value) else { return false }
+        if burstSamples != nil { readings.append(value) }
         last = value
         lastAt = time
         return true
@@ -41,10 +48,13 @@ struct SpotVitalWindow {
     var receivedReading: Bool { last != nil }
 
     /// The last plausible value streamed, or nil if none arrived.
-    var settled: Double? { last }
+    var settled: Double? {
+        burstSamples != nil ? ColmiRawTemperature.settled(readings) : last
+    }
 
     /// True once a value has arrived and the ring has been quiet for `quietInterval` since.
     func isSettled(at now: Date) -> Bool {
+        if let burstSamples { return readings.count >= burstSamples }
         guard last != nil, let lastAt else { return false }
         return now.timeIntervalSince(lastAt) >= Self.quietInterval
     }

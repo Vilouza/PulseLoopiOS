@@ -334,6 +334,48 @@ final class RingSyncCoordinator {
             }
         }
         observeClockChanges()
+        observeRingLoggedReadings()
+    }
+
+    // MARK: - Scheduled raw temperature (Colmi / Yawell)
+
+    /// When the last raw-temperature burst ended, successful or not.
+    private var lastRawTemperatureAt: Date?
+    private var ringLoggedObserver: NSObjectProtocol?
+
+    /// Raw-temperature mode has no ring-side schedule to enable, so the ring's own log announcements
+    /// are the clock: one burst each time it logs a temperature (`0x73 0x27`, every 30 min), or on a
+    /// logged heart rate (`0x73 0x01`) when no temperature announcement has come for a while. These
+    /// arrive as BLE notifications, which also wake the app in the background.
+    private func observeRingLoggedReadings() {
+        guard ringLoggedObserver == nil else { return }
+        ringLoggedObserver = NotificationCenter.default.addObserver(
+            forName: ColmiRawTemperature.ringLoggedReading, object: nil, queue: .main
+        ) { [weak self] note in
+            let subtype = (note.object as? NSNumber)?.uint8Value ?? 0
+            Task { @MainActor [weak self] in
+                await self?.takeScheduledRawTemperature(trigger: subtype)
+            }
+        }
+    }
+
+    private func takeScheduledRawTemperature(trigger subtype: UInt8) async {
+        guard ColmiRawTemperature.isEnabled, client.state == .connected else { return }
+        let sinceLast = lastRawTemperatureAt.map { Date().timeIntervalSince($0) } ?? .infinity
+        let due = subtype == ColmiCommandID.notifNewTemperature
+            ? sinceLast >= ColmiRawTemperature.minimumAutoInterval
+            : sinceLast >= ColmiRawTemperature.fallbackAutoInterval
+        guard due else { return }
+        // `a1 04` stops whatever the ring is measuring, so never start one over a sync or a measurement.
+        guard !isSyncing, !workoutHRActive, vitalState(.temperature) != .measuring else { return }
+        // A BLE notification wakes a backgrounded app for only a few seconds; the burst needs about
+        // twelve. Ask for the time explicitly so a locked phone at night finishes it — and, above all,
+        // sends the stop, or the ring's sensor stays on.
+        let background = UIApplication.shared.beginBackgroundTask(withName: "colmi.rawTemperature")
+        defer {
+            if background != .invalid { UIApplication.shared.endBackgroundTask(background) }
+        }
+        await measureSpotVital(.temperature)
     }
 
     // MARK: - Actions
@@ -665,7 +707,7 @@ final class RingSyncCoordinator {
         spotVitalStates[vital] = .measuring
         measureNotWorn = false
         spotVitalNoReading = nil
-        spotVitalWindow.begin(vital)
+        spotVitalWindow.begin(vital, burstSamples: engine.spotVitalBurstSamples(vital))
         engine.startSpotVital(vital)
 
         var aborted = false
@@ -684,6 +726,7 @@ final class RingSyncCoordinator {
         self.engine?.stopSpotVital(vital, settled: result)
         restartWorkoutHeartRateIfActive()
         spotVitalStates[vital] = result.map { .done(Int($0.rounded())) } ?? .failed
+        if vital == .temperature, ColmiRawTemperature.isEnabled { lastRawTemperatureAt = Date() }
         if let result {
             let now = Date()
             let event: PulseEvent

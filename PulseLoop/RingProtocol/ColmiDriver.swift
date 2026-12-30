@@ -62,6 +62,15 @@ final class ColmiDriver: WearableDriver {
             return engine.handleHistoryFrame(data)
         }
         let events = decoder.decodeNormal(data)
+        // The ring announces each reading it logs (`0x73 <subtype>`). Raw-temperature mode uses those as
+        // its clock: the coordinator takes a raw burst when the ring logs a temperature.
+        if data.count == 16, data.first == ColmiCommandID.notification, ColmiRawTemperature.isEnabled {
+            let subtype = [UInt8](data)[1]
+            if subtype == ColmiCommandID.notifNewTemperature || subtype == ColmiCommandID.notifNewHR {
+                NotificationCenter.default.post(
+                    name: ColmiRawTemperature.ringLoggedReading, object: NSNumber(value: subtype))
+            }
+        }
         // Realtime HR keepalive is managed by the engine; let it observe realtime frames.
         if data.first == ColmiCommandID.realtimeHeartRate {
             engine.observedRealtimeHeartRate()

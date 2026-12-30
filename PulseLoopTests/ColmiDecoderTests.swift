@@ -569,4 +569,38 @@ final class ColmiSyncEngineResyncTests: XCTestCase {
         engine.syncHistory()   // stage is now .activity — must not restart the chain
         XCTAssertEqual(writer.frames.count, framesAfterFirst, "re-entrant kick must write nothing")
     }
+
+    // MARK: Raw-sensor stream (ColmiRawTemperature)
+
+    /// `a1 05 01 57` → 0x0157 = 343 tenths = 34.3 °C, big-endian (R21 capture, firmware 2.00.14).
+    func testRawTemperatureFrameDecodesBigEndianTenths() {
+        let frame = ColmiPacket.frame([0xa1, 0x05, 0x01, 0x57])
+        guard case let .spotVitalSample(vital, value, _)? = decoder.decodeNormal(frame).first else {
+            return XCTFail("expected a spot-vital sample")
+        }
+        XCTAssertEqual(vital, .temperature)
+        XCTAssertEqual(value, 34.3, accuracy: 0.001)
+    }
+
+    /// The first frame of a session can carry 0 (no reading yet); the other raw frames are not used.
+    func testRawStreamDropsZeroAndNonTemperatureFrames() {
+        XCTAssertTrue(decoder.decodeNormal(ColmiPacket.frame([0xa1, 0x05, 0x00, 0x00])).isEmpty)
+        XCTAssertTrue(decoder.decodeNormal(ColmiPacket.frame([0xa1, 0x01, 0x02, 0x6e, 0x73, 0xc7])).isEmpty)
+        XCTAssertTrue(decoder.decodeNormal(ColmiPacket.frame([0xa1, 0x03, 0xed, 0x0c])).isEmpty)
+    }
+
+    /// `a1 ff`: the ring refused the stream because it believes it is charging.
+    func testRawStreamRefusalIsANoReading() {
+        guard case let .spotVitalNoReading(vital, _)? = decoder.decodeNormal(ColmiPacket.frame([0xa1, 0xff])).first else {
+            return XCTFail("expected a no-reading verdict")
+        }
+        XCTAssertEqual(vital, .temperature)
+    }
+
+    /// Start is `a1 04`; stop must be `a1 05` (ends the sensor session) before `a1 02`.
+    func testRawStreamCommands() {
+        let encoder = ColmiEncoder()
+        XCTAssertEqual(encoder.rawSensorStream(enable: true), [[0xa1, 0x04]])
+        XCTAssertEqual(encoder.rawSensorStream(enable: false), [[0xa1, 0x05], [0xa1, 0x02]])
+    }
 }

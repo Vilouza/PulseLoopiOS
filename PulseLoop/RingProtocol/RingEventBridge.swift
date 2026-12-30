@@ -18,7 +18,10 @@ enum RingEventBridge {
     /// Plausible HRV, in milliseconds.
     static let hrvRange: ClosedRange<Int> = 1...300
     /// Plausible skin/body temperature, in °C.
-    static let temperatureRange: ClosedRange<Double> = 30...45
+    /// Converted (body-like) values sit in 30…45 °C; raw skin readings (`ColmiRawTemperature`) run colder.
+    static var temperatureRange: ClosedRange<Double> {
+        ColmiRawTemperature.isEnabled ? ColmiRawTemperature.plausibleRange : 30...45
+    }
     /// Plausible blood-pressure bounds (mmHg) — drops misframed 0x24 bytes.
     static let systolicRange: ClosedRange<Int> = 60...250
     static let diastolicRange: ClosedRange<Int> = 30...160
