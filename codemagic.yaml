@@ -1,0 +1,106 @@
+# Fork only, not for upstream. Same job as .github/workflows/personal-ipa.yml, on Codemagic:
+# builds an unsigned IPA of this branch on every push to it (artifact "PulseLoop-raw-temperature-<sha>.ipa")
+# and runs the unit tests. Sign the IPA with Sideloadly before installing.
+
+workflows:
+  personal-ipa:
+    name: Personal IPA
+    instance_type: mac_mini_m2
+    max_build_duration: 45
+    environment:
+      xcode: latest
+    triggering:
+      events:
+        - push
+      branch_patterns:
+        - pattern: r21-raw-temperature
+          include: true
+          source: true
+      cancel_previous_builds: true
+    scripts:
+      - name: Show toolchain
+        script: xcodebuild -version
+      - name: Archive (unsigned, device slice)
+        script: |
+          set -o pipefail
+          # 100 + Codemagic's build number, so it never collides with the GitHub builds (1–5).
+          xcodebuild archive \
+            -project PulseLoop.xcodeproj \
+            -scheme PulseLoop \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -archivePath build/PulseLoop.xcarchive \
+            CURRENT_PROJECT_VERSION="$((BUILD_NUMBER + 100))" \
+            CODE_SIGN_IDENTITY="" \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGNING_ALLOWED=NO \
+            ONLY_ACTIVE_ARCH=NO > build-archive.log 2>&1 || {
+              grep -E "error:|warning: unre|\*\* ARCHIVE" build-archive.log | head -n 80
+              tail -n 40 build-archive.log
+              exit 1
+            }
+          tail -n 15 build-archive.log
+      - name: Package IPA
+        script: |
+          set -e
+          APP="build/PulseLoop.xcarchive/Products/Applications/PulseLoop.app"
+          test -d "$APP" || { echo "Archive did not produce $APP"; exit 1; }
+          # Ad-hoc sign with the HealthKit entitlement so the sideloading tool sees it and requests
+          # it for the app ID (an unsigned archive carries no entitlements at all).
+          cat > build/healthkit.entitlements <<'PLIST'
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+          	<key>com.apple.developer.healthkit</key>
+          	<true/>
+          </dict>
+          </plist>
+          PLIST
+          find "$APP" -depth \( -name '*.framework' -o -name '*.dylib' -o -name '*.appex' \) -print0 |
+            while IFS= read -r -d '' nested; do codesign --force --sign - "$nested"; done
+          codesign --force --sign - --entitlements build/healthkit.entitlements "$APP"
+          codesign -d --entitlements - "$APP" | head -n 12
+          mkdir -p build/Payload
+          cp -r "$APP" build/Payload/
+          cd build && zip -qr "PulseLoop-raw-temperature-${CM_COMMIT:0:7}.ipa" Payload
+          ls -lh *.ipa
+    artifacts:
+      - build/*.ipa
+      - build-archive.log
+
+  tests:
+    name: Unit tests
+    instance_type: mac_mini_m2
+    max_build_duration: 45
+    environment:
+      xcode: latest
+    triggering:
+      events:
+        - push
+      branch_patterns:
+        - pattern: r21-raw-temperature
+          include: true
+          source: true
+      cancel_previous_builds: true
+    scripts:
+      - name: Run tests on a simulator
+        script: |
+          set -o pipefail
+          DEVICE="$(xcrun simctl list devices available | grep -m1 -oE 'iPhone [^(]+' | sed 's/ *$//')"
+          echo "Simulator: $DEVICE"
+          xcodebuild test \
+            -project PulseLoop.xcodeproj \
+            -scheme PulseLoop \
+            -destination "platform=iOS Simulator,name=$DEVICE" \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO > test.log 2>&1 || {
+              grep -E "error:|failed|XCTAssert|Executed [0-9]+ tests" test.log | head -n 120
+              exit 1
+            }
+          grep -E "Executed [0-9]+ tests" test.log | tail -n 2
+        env:
+          OPENAI_API_KEY: sk-test
+    artifacts:
+      - test.log
