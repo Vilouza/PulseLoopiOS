@@ -35,6 +35,9 @@ final class ColmiNightOxygenTests: XCTestCase {
         XCTAssertEqual(second?.swing1, 200)
         XCTAssertEqual(second?.swing2, 300)
         XCTAssertEqual(second?.motion, 15)   // 0 → 5 → -5
+        XCTAssertEqual(second?.samples.count, 3)
+        XCTAssertEqual(second?.samples.last,
+                       ColmiNightOxygen.Sample(channel1: 40_100, channel2: 48_300, x: -5, y: 0, z: 0, result: 98))
 
         // The single-channel sample is a heart-rate measurement: counted, never read as SpO2.
         let next = aggregator.flush()

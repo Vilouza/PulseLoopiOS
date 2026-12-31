@@ -36,6 +36,8 @@ final class NightOxygenSession {
     private(set) var batteryAtStart: Int?
     private(set) var batteryNow: Int?
     private(set) var fileURL: URL?
+    /// Every optical sample of the night (25 a second), for the analysis of pulse and breathing.
+    private(set) var rawFileURL: URL?
 
     var summary: ColmiNightOxygen.Summary { ColmiNightOxygen.summarize(readings) }
 
@@ -45,6 +47,7 @@ final class NightOxygenSession {
     private var observer: NSObjectProtocol?
     private var run: ColmiNightOxygen.Run?
     private var file: FileHandle?
+    private var rawFile: FileHandle?
     private var lastBatteryRequestAt = Date.distantPast
 
     func start() {
@@ -98,6 +101,8 @@ final class NightOxygenSession {
             + "battery=\(batteryNow.map(String.init) ?? "?")")
         try? file?.close()
         file = nil
+        try? rawFile?.close()
+        rawFile = nil
     }
 
     // MARK: - Sequencing
@@ -187,6 +192,20 @@ final class NightOxygenSession {
             String(second.motion),
             "",
         ].joined(separator: ";"))
+        writeRaw(second)
+    }
+
+    /// One line per sample: the second it arrived in (seconds since 1970), its rank in that second,
+    /// then the sample. Samples are evenly spaced at 25 Hz; the radio delivers them in bunches, so the
+    /// rank is the only fine timing there is.
+    private func writeRaw(_ second: ColmiNightOxygen.Second) {
+        guard let rawFile, !second.samples.isEmpty else { return }
+        let stamp = Int(second.at.timeIntervalSince1970)
+        var text = ""
+        for (rank, sample) in second.samples.enumerated() {
+            text += "\(stamp);\(rank);\(sample.channel1);\(sample.channel2);\(sample.x);\(sample.y);\(sample.z);\(sample.result)\n"
+        }
+        if let data = text.data(using: .utf8) { try? rawFile.write(contentsOf: data) }
     }
 
     // MARK: - File
@@ -208,6 +227,11 @@ final class NightOxygenSession {
         FileManager.default.createFile(atPath: url.path, contents: nil)
         file = try? FileHandle(forWritingTo: url)
         fileURL = url
+        let rawURL = folder.appendingPathComponent("night-oxygen-\(name.string(from: Date()))-samples.csv")
+        FileManager.default.createFile(atPath: rawURL.path, contents: nil)
+        rawFile = try? FileHandle(forWritingTo: rawURL)
+        rawFileURL = rawURL
+        if let header = "second;rank;channel1;channel2;x;y;z;result\n".data(using: .utf8) { try? rawFile?.write(contentsOf: header) }
         write("time;oxygen_samples;pulse_samples;spo2;level1;level2;swing1;swing2;motion;note")
         note("started battery=\(batteryAtStart.map(String.init) ?? "?")")
     }

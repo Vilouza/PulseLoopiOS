@@ -38,6 +38,20 @@ enum ColmiNightOxygen {
     /// A clean run streams for about 31 s; longer means the ring measured something else in the middle.
     static let disturbedRunLength: TimeInterval = 40
 
+    /// One optical sample: the two light channels as sent (16 bits, wrapping), the accelerometer and
+    /// the algorithm's result byte. Kept raw because the pulse wave is readable in it: on a still hand
+    /// the beats, and through them the breathing rhythm, can be recovered afterwards (observed on an
+    /// R21: paced breathing at 12 per minute read back as 11.9, and the oscillation flattened during a
+    /// breath hold).
+    struct Sample: Equatable, Sendable {
+        var channel1: Int
+        var channel2: Int
+        var x: Int
+        var y: Int
+        var z: Int
+        var result: Int
+    }
+
     /// One second of the `c5` sample stream.
     struct Second: Equatable, Sendable {
         /// Start of the second.
@@ -55,6 +69,8 @@ enum ColmiNightOxygen {
         var swing2 = 0
         /// Sum of the accelerometer changes between consecutive samples: 0 for a still hand.
         var motion = 0
+        /// Every sample of the second, in arrival order.
+        var samples: [Sample] = []
     }
 
     /// Turns the 25 Hz `c5` frames into one `Second` per second.
@@ -89,6 +105,8 @@ enum ColmiNightOxygen {
                 current?.motion += zip(axes, lastAxes).reduce(0) { $0 + abs($1.0 - $1.1) }
             }
             lastAxes = axes
+            current?.samples.append(Sample(channel1: channel1, channel2: channel2,
+                                           x: axes[0], y: axes[1], z: axes[2], result: Int(v[11])))
 
             if channel2 != 0 {
                 current?.oxygenSamples += 1

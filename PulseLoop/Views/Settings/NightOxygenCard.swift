@@ -37,6 +37,13 @@ struct NightOxygenCard: View {
                         }
                         .tint(PulseColors.accent)
                     }
+                    if let url = session.rawFileURL, !session.isRunning {
+                        ShareLink(item: url) {
+                            Label("Export every sample (large CSV)", systemImage: "waveform.path.ecg")
+                                .font(PulseFont.subheadline.weight(.semibold))
+                        }
+                        .tint(PulseColors.accent)
+                    }
                 }
             }
         }
