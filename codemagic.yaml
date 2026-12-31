@@ -88,6 +88,7 @@ workflows:
       - name: Run tests on a simulator
         script: |
           set -o pipefail
+          export OPENAI_API_KEY=sk-test   # keeps the tests offline, as in the GitHub workflow
           DEVICE="$(xcrun simctl list devices available | grep -m1 -oE 'iPhone [^(]+' | sed 's/ *$//')"
           echo "Simulator: $DEVICE"
           xcodebuild test \
@@ -100,7 +101,5 @@ workflows:
               exit 1
             }
           grep -E "Executed [0-9]+ tests" test.log | tail -n 2
-        env:
-          OPENAI_API_KEY: sk-test
     artifacts:
       - test.log
