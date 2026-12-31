@@ -72,6 +72,8 @@ final class ColmiDriver: WearableDriver {
             }
             if data.first == ColmiRawOxygen.command { return [] }
         } else if ColmiRawOxygen.isEnabled {
+            // Drop the second a finished night session left open, or it would open the next one's file.
+            _ = nightOxygen.flush()
             if let percent = rawOxygen.observe(data) {
                 rawOxygenEvents = [.spo2Result(value: percent, timestamp: Date())]
             }

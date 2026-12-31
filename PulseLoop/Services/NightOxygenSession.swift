@@ -104,11 +104,14 @@ final class NightOxygenSession {
 
     private func sequence() async {
         var previousDisturbed = false
+        var hasRun = false
         while isRunning, !Task.isCancelled {
             guard hooks.isReady() else {
                 if !waitingForRing { note("waiting for the ring") }
                 waitingForRing = true
-                previousDisturbed = true   // whatever interrupted us may have left the sensor unsettled
+                // Whatever interrupted a night in progress may have left the sensor unsettled. A wait
+                // before the very first run is only the app finishing its connection work.
+                if hasRun { previousDisturbed = true }
                 await pause(2)
                 continue
             }
@@ -117,6 +120,7 @@ final class NightOxygenSession {
             checkBattery()
 
             let started = Date()
+            hasRun = true
             run = ColmiNightOxygen.Run(startedAt: started)
             hooks.startMeasurement()
             while isRunning, !Task.isCancelled, hooks.isReady() {

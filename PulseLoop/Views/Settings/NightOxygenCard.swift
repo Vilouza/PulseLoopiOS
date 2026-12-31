@@ -13,7 +13,9 @@ struct NightOxygenCard: View {
                 Measures unfiltered blood oxygen back to back, about every 35 seconds, until you stop \
                 it. Start it at bedtime with the phone on its charger and this app left open; the \
                 screen stays on while it runs, so turn the brightness down. Readings taken while the \
-                ring measured something else are discarded. A loose ring reads low: wear it snug. \
+                ring measured something else are discarded. A loose or turned ring reads low (91–95 \
+                instead of 98): wear it snug, sensor on the palm side, and do not read much into \
+                isolated low values. \
                 This is a screening aid, not a diagnosis — show the result to a doctor.
                 """)
         ) {
@@ -69,9 +71,12 @@ struct NightOxygenCard: View {
         if let minimum = summary.minimum, let median = summary.median {
             row(String(localized: "Lowest / typical"), value: "\(minimum) % / \(median) %")
         }
-        row(String(localized: "Readings at 90 % or less"), value: "\(summary.lowReadings)")
-        row(String(localized: "Drops of 3 points or more"),
-            value: summary.dipsPerHour.map { "\(summary.dips) · \(String(format: "%.1f", $0)) / h" } ?? "\(summary.dips)")
+        // A plain count per band rather than a "drops" figure: a turned or loose ring reads 91–95 on a
+        // finger that is at 98 (observed), and nothing in the signal tells those readings apart yet.
+        let values = session.readings.map(\.value)
+        row(String(localized: "95 % and above"), value: "\(values.filter { $0 >= 95 }.count)")
+        row(String(localized: "91 to 94 %"), value: "\(values.filter { (91...94).contains($0) }.count)")
+        row(String(localized: "90 % or less"), value: "\(summary.lowReadings)")
         row(String(localized: "Time covered"), value: String(format: "%.1f h", summary.hoursCovered))
         row(String(localized: "Discarded / empty runs"), value: "\(session.discardedRuns) / \(session.emptyRuns)")
         if let start = session.batteryAtStart, let now = session.batteryNow {
