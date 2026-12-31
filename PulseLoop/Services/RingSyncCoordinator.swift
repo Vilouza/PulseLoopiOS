@@ -390,6 +390,9 @@ final class RingSyncCoordinator {
     /// When the current connection's startup began; nil before the first one.
     private var connectedSince: Date?
 
+    /// Called when the Bluetooth link comes up (not on a manual refresh over a live link).
+    func linkCameUp() { connectedSince = Date() }
+
     func dismissRawTemperatureWarning() {
         rawTemperatureInterrupted = false
         rawTemperatureWaitSeconds = nil
@@ -457,7 +460,6 @@ final class RingSyncCoordinator {
     /// persisted measurement config is pushed into the engine first so the connect handshake reflects
     /// it (the engine emits the commands itself, so we don't double-send here).
     func runStartupSequence() {
-        connectedSince = Date()
         if let device = DeviceRepository.current(context: context) {
             let config = MeasurementConfigRepository.configOrDefault(deviceId: device.id, context: context)
             engine?.setMeasurementSettings(config.asSettings)

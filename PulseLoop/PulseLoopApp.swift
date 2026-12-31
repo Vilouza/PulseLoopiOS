@@ -84,7 +84,10 @@ struct PulseLoopApp: App {
         // Don't bring up CoreBluetooth under tests (see `isRunningUnitTests`).
         let client = RingBLEClient(startManager: !runningTests)
         let coordinator = RingSyncCoordinator(client: client, context: container.mainContext)
-        client.onConnected = { [weak coordinator] in coordinator?.runStartupSequence() }
+        client.onConnected = { [weak coordinator] in
+            coordinator?.linkCameUp()
+            coordinator?.runStartupSequence()
+        }
         let gps = GpsRouteRecorder()
         let liveWorkoutManager = LiveWorkoutManager(coordinator: coordinator, gps: gps, context: container.mainContext)
         _bleClient = State(initialValue: client)
