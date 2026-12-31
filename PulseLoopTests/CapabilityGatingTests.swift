@@ -123,4 +123,20 @@ final class CapabilityGatingTests: XCTestCase {
         let restored = Set<WearableCapability>(csv: caps.csv)
         XCTAssertEqual(caps, restored)
     }
+
+    /// The raw-sensor modes bring their own on-demand measurements; off, the family is unchanged.
+    func testColmiRawModesAddTheirMeasureButtons() {
+        let defaults = UserDefaults.standard
+        let keys = [ColmiRawTemperature.defaultsKey, ColmiRawOxygen.defaultsKey]
+        let saved = keys.map { defaults.object(forKey: $0) }
+        defer { for (key, value) in zip(keys, saved) { defaults.set(value, forKey: key) } }
+
+        keys.forEach { defaults.set(false, forKey: $0) }
+        XCTAssertFalse(ColmiCoordinator().capabilities.contains(.manualTemperature))
+        XCTAssertFalse(ColmiCoordinator().capabilities.contains(.manualSpo2))
+
+        keys.forEach { defaults.set(true, forKey: $0) }
+        XCTAssertTrue(ColmiCoordinator().capabilities.contains(.manualTemperature))
+        XCTAssertTrue(ColmiCoordinator().capabilities.contains(.manualSpo2))
+    }
 }

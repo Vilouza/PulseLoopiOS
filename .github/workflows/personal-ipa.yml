@@ -1,0 +1,90 @@
+name: Personal IPA
+
+# Fork only, not for upstream. Builds an unsigned IPA of this branch on every push to it and keeps
+# it as a run artifact (Actions > the run > Artifacts > "PulseLoop-raw-temperature-ipa").
+#
+# Unsigned: sign it with Sideloadly (free Apple ID, re-sign every 7 days) or with a developer
+# certificate before installing. Same archive command as release-ipa.yml.
+
+on:
+  push:
+    branches: [r21-raw-temperature]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: personal-ipa-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-ipa:
+    name: Build unsigned IPA
+    # macos-15 / macos-15-intel jobs are not being picked up during GitHub's Mac shortage.
+    runs-on: macos-26-intel
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Select latest stable Xcode
+        uses: maxim-lobanov/setup-xcode@v1
+        with:
+          xcode-version: latest-stable
+
+      - name: Show toolchain
+        run: xcodebuild -version
+
+      - name: Archive (unsigned, device slice)
+        run: |
+          set -o pipefail
+          xcodebuild archive \
+            -project PulseLoop.xcodeproj \
+            -scheme PulseLoop \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -archivePath build/PulseLoop.xcarchive \
+            CURRENT_PROJECT_VERSION="${{ github.run_number }}" \
+            CODE_SIGN_IDENTITY="" \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGNING_ALLOWED=NO \
+            ONLY_ACTIVE_ARCH=NO | tail -n 60
+
+      - name: Package IPA
+        run: |
+          APP="build/PulseLoop.xcarchive/Products/Applications/PulseLoop.app"
+          if [ ! -d "$APP" ]; then
+            echo "::error::Archive did not produce $APP"
+            exit 1
+          fi
+          # The archive is unsigned, so it carries no entitlements and a sideloading tool has nothing
+          # to carry over: Apple Health then never shows its permission sheet. Ad-hoc sign with the
+          # HealthKit entitlement so the re-signing tool can see it and request it for the app ID.
+          cat > build/healthkit.entitlements <<'PLIST'
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+          	<key>com.apple.developer.healthkit</key>
+          	<true/>
+          </dict>
+          </plist>
+          PLIST
+          find "$APP" -depth \( -name '*.framework' -o -name '*.dylib' -o -name '*.appex' \) -print0 |
+            while IFS= read -r -d '' nested; do codesign --force --sign - "$nested"; done
+          codesign --force --sign - --entitlements build/healthkit.entitlements "$APP"
+          codesign -d --entitlements - "$APP" | head -n 12
+          mkdir -p build/Payload
+          cp -r "$APP" build/Payload/
+          cd build && zip -qr "PulseLoop-raw-temperature-${GITHUB_SHA::7}.ipa" Payload
+          ls -lh *.ipa
+
+      - name: Upload IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: PulseLoop-raw-temperature-ipa
+          path: build/*.ipa
+          if-no-files-found: error
+          retention-days: 30

@@ -226,6 +226,9 @@ protocol RingSyncEngine: AnyObject {
     /// stopped (`startSpotVital`) rather than through `startHRV`'s first-value poll. Default false.
     var streamsSpotVitals: Bool { get }
     func startSpotVital(_ vital: SpotVital)
+    /// Non-nil when `vital` streams continuously on this engine and the run should end after that many
+    /// readings (Colmi raw temperature) rather than when the ring goes quiet. Default nil.
+    func spotVitalBurstSamples(_ vital: SpotVital) -> Int?
     /// Stop what `startSpotVital` began; `settled` is the reading the app settled on (nil = none).
     func stopSpotVital(_ vital: SpotVital, settled: Double?)
     func findDevice()
@@ -296,6 +299,7 @@ extension RingSyncEngine {
     /// Default: no family but Colmi streams on-demand HRV / stress / temperature.
     var streamsSpotVitals: Bool { false }
     func startSpotVital(_ vital: SpotVital) {}
+    func spotVitalBurstSamples(_ vital: SpotVital) -> Int? { nil }
     func stopSpotVital(_ vital: SpotVital, settled: Double?) {}
 
     /// Default: devices without a blood-pressure sweep (Colmi) have nothing to measure.

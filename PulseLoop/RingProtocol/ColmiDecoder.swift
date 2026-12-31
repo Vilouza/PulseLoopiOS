@@ -33,6 +33,10 @@ struct ColmiDecoder {
             if let vital = ColmiCommandID.spotVital(readingType: v[1]) {
                 return Self.decodeSpotVital(vital, errorCode: v[2], raw: Int(v[3]), now: now)
             }
+            // An SpO2 run (`69 03`, raw-oxygen mode) carries a percentage in the value byte, not a bpm:
+            // `ColmiRawOxygen.Tracker` reads it in the driver. Without this it would decode as a 99 bpm
+            // heart-rate sample.
+            if v[1] == ColmiRawOxygen.readingType { return [] }
             // 69 <?> <errorCode> <bpm>. errorCode: 0=ok, else worn-incorrectly/temporary.
             // The manual measurement is a *continuous stream* that warms up emitting bpm 0 for ~25s
             // before real readings — so a 0 with no error is warm-up, NOT a terminal "no reading".
@@ -73,6 +77,19 @@ struct ColmiDecoder {
 
         case ColmiCommandID.notification:
             return decodeNotification(v, now: now)
+
+        case ColmiCommandID.rawSensor:
+            // Raw-sensor stream (`ColmiRawTemperature`): only the temperature frame is used. It rides
+            // the spot-vital path, so it is dropped unless a temperature measurement is in flight.
+            switch v[1] {
+            case ColmiRawTemperature.temperatureFrame:
+                guard let celsius = ColmiRawTemperature.celsius(hi: v[2], lo: v[3]) else { return [] }
+                return [.spotVitalSample(vital: .temperature, value: celsius, timestamp: now)]
+            case ColmiRawTemperature.refusedFrame:
+                return [.spotVitalNoReading(vital: .temperature, timestamp: now)]   // ring thinks it is charging
+            default:
+                return []
+            }
 
         default:
             return [.commandAck(commandId: v[0])]
@@ -245,6 +262,9 @@ struct ColmiDecoder {
         }
         switch v[1] {
         case ColmiCommandID.bigDataSpo2:
+            // Raw mode keeps the SpO2 series to unfiltered readings: the ring's history (low readings
+            // replaced, failed ones invented) is not imported.
+            guard !ColmiRawOxygen.isEnabled else { return [] }
             return decodeSpo2(v, calendar: calendar)
         case ColmiCommandID.bigDataSleep:
             return decodeSleep(v, calendar: calendar)
@@ -253,6 +273,9 @@ struct ColmiDecoder {
             // as the main-sleep action (PulseLoopAndroid `ColmiDecoder.kt:337-341`).
             return decodeSleep(v, calendar: calendar)
         case ColmiCommandID.bigDataTemperature:
+            // Raw mode keeps the temperature series to real skin readings: the ring's converted (and,
+            // on some firmware, frozen) history is not imported.
+            guard !ColmiRawTemperature.isEnabled else { return [] }
             return decodeTemperature(v, calendar: calendar)
         default:
             return [.unknown(commandId: v[1], raw: data)]

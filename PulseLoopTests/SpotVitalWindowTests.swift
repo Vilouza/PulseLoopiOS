@@ -44,4 +44,26 @@ final class SpotVitalWindowTests: XCTestCase {
         XCTAssertNil(window.settled)
         XCTAssertFalse(window.isSettled(at: t0.addingTimeInterval(10)))
     }
+
+    /// Colmi raw temperature streams once a second and never goes quiet: the run ends on a sample
+    /// count and settles on the median of the last readings, the stale first ones dropped.
+    func testBurstSettlesOnSampleCountAndMedianOfTheTail() {
+        UserDefaults.standard.set(true, forKey: ColmiRawTemperature.defaultsKey)
+        defer { UserDefaults.standard.removeObject(forKey: ColmiRawTemperature.defaultsKey) }
+        var window = SpotVitalWindow()
+        window.begin(.temperature, burstSamples: 6)
+        let readings = [36.9, 29.0, 34.1, 34.2, 34.3, 34.3]   // first two: stale, then warming up
+        for (i, celsius) in readings.enumerated() {
+            XCTAssertFalse(window.isSettled(at: t0.addingTimeInterval(Double(i) + 5)), "quiet-ring rule must not apply")
+            window.collect(.temperature, value: celsius, at: t0.addingTimeInterval(Double(i)))
+        }
+        XCTAssertTrue(window.isSettled(at: t0.addingTimeInterval(6)))
+        XCTAssertEqual(window.settled, 34.3)
+    }
+
+    func testRawSettledIgnoresTheFirstReadings() {
+        XCTAssertEqual(ColmiRawTemperature.settled([0.1, 25.0, 33.0, 33.2, 33.1]), 33.1)
+        XCTAssertEqual(ColmiRawTemperature.settled([33.4]), 33.4)
+        XCTAssertNil(ColmiRawTemperature.settled([]))
+    }
 }

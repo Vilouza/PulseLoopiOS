@@ -80,6 +80,14 @@ final class ColmiSyncEngine: RingSyncEngine {
         writer?.enqueue(Data(encoder.readPref(ColmiCommandID.autoHRVPref)))
         writer?.enqueue(Data(encoder.readTempPref()))
         writer?.enqueue(Data(encoder.readGoals()))
+        // A raw burst cut short by a dropped link leaves the sensor session running (LEDs flashing)
+        // until the ring is charged; end it. Harmless when nothing is running.
+        if ColmiRawTemperature.isEnabled {
+            rawTemperatureActive = false
+            encoder.rawSensorStream(enable: false).forEach { writer?.enqueue(Data($0)) }
+        }
+        rawOxygenMeasurementActive = false
+        syncRawSampleStream()
         // Enable all-day measurement so the ring actually accumulates data the history sync can
         // return (without these, the metric history comes back empty). The exact intervals/toggles come
         // from the user's persisted config (defaulting to all-on / 5-min HR until the coordinator pushes
@@ -432,13 +440,35 @@ final class ColmiSyncEngine: RingSyncEngine {
     // On-demand HRV / stress / temperature (`0x69` types 0a/08/0b) — QRing's manual measure screens.
     var streamsSpotVitals: Bool { true }
 
+    /// Whether the temperature run in flight was started on the raw-sensor stream, so the stop matches
+    /// the start even if the setting is flipped mid-run.
+    private var rawTemperatureActive = false
+
+    /// Raw-temperature mode streams one reading a second without ever going quiet, so the run ends on
+    /// a sample count instead of the quiet-ring rule.
+    func spotVitalBurstSamples(_ vital: SpotVital) -> Int? {
+        vital == .temperature && ColmiRawTemperature.isEnabled ? ColmiRawTemperature.burstSamples : nil
+    }
+
     func startSpotVital(_ vital: SpotVital) {
+        if vital == .temperature, ColmiRawTemperature.isEnabled {
+            rawTemperatureActive = true
+            encoder.rawSensorStream(enable: true).forEach { writer?.enqueue(Data($0)) }
+            return
+        }
         writer?.enqueue(Data(encoder.spotVital(vital, enable: true)))
     }
 
     /// `0x6A` stops the ring's whole realtime engine, the manual HR stream included, so drop that
     /// bookkeeping with it; the coordinator restarts a running workout's stream right after.
     func stopSpotVital(_ vital: SpotVital, settled: Double?) {
+        if vital == .temperature, rawTemperatureActive {
+            // `a1 04` stopped every other measurement when it started; `a1 05` ends its sensor session.
+            rawTemperatureActive = false
+            manualHRActive = false
+            encoder.rawSensorStream(enable: false).forEach { writer?.enqueue(Data($0)) }
+            return
+        }
         manualHRActive = false
         let lastRaw = settled.map { Int($0.rounded()) } ?? 0   // ignored for temperature
         writer?.enqueue(Data(encoder.spotVital(vital, enable: false, lastRaw: lastRaw)))
@@ -456,11 +486,42 @@ final class ColmiSyncEngine: RingSyncEngine {
 
     // Colmi has no instant single-SpO2 reading; SpO2 is an all-day background metric. A "spot" SpO2
     // fetches the all-day history (enabled on connect) so the latest sample surfaces.
+    //
+    // In raw-oxygen mode a spot SpO2 is a real measurement instead (`69 03`): the sample stream carries
+    // the unfiltered value, which the driver's `ColmiRawOxygen.Tracker` turns into the `.spo2Result`
+    // the coordinator is waiting for.
+    private var rawOxygenMeasurementActive = false
+
     func startSpO2() {
-        writer?.enqueue(encoder.bigDataSpo2())
+        guard ColmiRawOxygen.isEnabled else {
+            writer?.enqueue(encoder.bigDataSpo2())
+            return
+        }
+        rawOxygenMeasurementActive = true
+        writer?.enqueue(Data(encoder.rawSampleStream(enable: true)))
+        writer?.enqueue(Data(encoder.rawOxygenMeasurement(enable: true)))
     }
 
-    func stopSpO2() {}
+    func stopSpO2() {
+        guard rawOxygenMeasurementActive else { return }
+        rawOxygenMeasurementActive = false
+        manualHRActive = false   // `0x6A` stops the ring's whole realtime engine
+        writer?.enqueue(Data(encoder.rawOxygenMeasurement(enable: false)))
+    }
+
+    /// Keep the ring's debug sample stream in step with the raw-oxygen setting: on at every connect
+    /// while the setting is on (the ring drops it when it restarts), and switched off once after the
+    /// setting is turned off. Rings never armed are never sent the command.
+    private func syncRawSampleStream() {
+        let defaults = UserDefaults.standard
+        if ColmiRawOxygen.isEnabled {
+            writer?.enqueue(Data(encoder.rawSampleStream(enable: true)))
+            defaults.set(true, forKey: ColmiRawOxygen.armedDefaultsKey)
+        } else if defaults.bool(forKey: ColmiRawOxygen.armedDefaultsKey) {
+            writer?.enqueue(Data(encoder.rawSampleStream(enable: false)))
+            defaults.set(false, forKey: ColmiRawOxygen.armedDefaultsKey)
+        }
+    }
 
     func findDevice() {
         writer?.enqueue(Data(encoder.findDevice()))

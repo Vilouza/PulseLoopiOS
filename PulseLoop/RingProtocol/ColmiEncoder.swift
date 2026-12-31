@@ -92,6 +92,30 @@ struct ColmiEncoder {
         return [ColmiCommandID.realtimeStop, type, value, 0x00]
     }
 
+    /// Raw-sensor stream (`ColmiRawTemperature`). Start is `a1 04`. Stop is `a1 05` — the command that
+    /// ends the sensor session `a1 04` began — followed by `a1 02`, which only ends the frame timer and
+    /// is sent as a belt-and-braces second step. Stopping with `a1 02` alone leaves the LEDs flashing.
+    func rawSensorStream(enable: Bool) -> [[UInt8]] {
+        guard !enable else { return [[ColmiCommandID.rawSensor, ColmiRawTemperature.start]] }
+        return [
+            [ColmiCommandID.rawSensor, ColmiRawTemperature.stop],
+            [ColmiCommandID.rawSensor, ColmiRawTemperature.stopFrames],
+        ]
+    }
+
+    /// Debug sample stream (`ColmiRawOxygen`): `c5 01` on, `c5 00` off.
+    func rawSampleStream(enable: Bool) -> [UInt8] {
+        [ColmiRawOxygen.command, enable ? ColmiRawOxygen.streamOn : ColmiRawOxygen.streamOff]
+    }
+
+    /// On-demand SpO2 measurement, `69 03` / `6a 03` — only used in raw-oxygen mode, where the sample
+    /// stream carries the unfiltered value. Sent once: a repeated `69` restarts the measurement.
+    func rawOxygenMeasurement(enable: Bool) -> [UInt8] {
+        enable
+            ? [ColmiCommandID.manualHeartRate, ColmiRawOxygen.readingType]
+            : [ColmiCommandID.realtimeStop, ColmiRawOxygen.readingType]
+    }
+
     func realtimeHeartRate(enable: Bool) -> [UInt8] {
         [ColmiCommandID.realtimeHeartRate, enable ? 0x01 : 0x02]
     }

@@ -334,6 +334,111 @@ final class RingSyncCoordinator {
             }
         }
         observeClockChanges()
+        observeRingLoggedReadings()
+        configureNightOxygen()
+    }
+
+    // MARK: - Night oxygen (Colmi / Yawell)
+
+    /// Back-to-back unfiltered SpO2 for a night (`ColmiNightOxygen`).
+    let nightOxygen = NightOxygenSession()
+    /// The ring's last reported battery level, for the night session's log.
+    private var lastBatteryPercent: Int?
+    /// Counts battery replies, so a link check can tell a fresh one from an old one.
+    private var batteryReplies = 0
+
+    private func configureNightOxygen() {
+        // A session cannot outlive the app: clear the flag a killed app may have left behind, or the
+        // driver would keep the sample stream away from the ordinary raw-oxygen tracker.
+        UserDefaults.standard.set(false, forKey: ColmiNightOxygen.activeDefaultsKey)
+        nightOxygen.hooks = NightOxygenSession.Hooks(
+            isReady: { [weak self] in
+                guard let self else { return false }
+                return self.client.state == .connected && self.client.activeDeviceType == .colmiR02
+                    && !self.isSyncing && !self.workoutHRActive
+                    && ![self.hrState, self.spo2State, self.bpState].contains(.measuring)
+                    && !self.spotVitalStates.values.contains(.measuring)
+            },
+            startMeasurement: { [weak self] in self?.engine?.startSpO2() },
+            stopMeasurement: { [weak self] in self?.engine?.stopSpO2() },
+            requestBattery: { [weak self] in self?.engine?.requestBattery() },
+            battery: { [weak self] in self?.lastBatteryPercent }
+        )
+    }
+
+    /// Whether the connected ring still answers: asks for its battery level and waits for the reply.
+    private func ringAnswers(within timeout: TimeInterval) async -> Bool {
+        let before = batteryReplies
+        engine?.requestBattery()
+        let deadline = Date().addingTimeInterval(timeout)
+        while Date() < deadline {
+            if batteryReplies != before { return true }
+            if client.state != .connected { return false }
+            try? await Task.sleep(nanoseconds: 100_000_000)
+        }
+        return batteryReplies != before
+    }
+
+    /// Set when the link dropped in the middle of a raw-temperature burst: the stop cannot have
+    /// reached the ring, which then keeps measuring and refuses connections until it is put on its
+    /// charger. Shown on the Vitals tab until dismissed or until a burst completes.
+    private(set) var rawTemperatureInterrupted = false
+
+    func dismissRawTemperatureWarning() { rawTemperatureInterrupted = false }
+
+    // MARK: - Scheduled raw temperature (Colmi / Yawell)
+
+    /// When the last raw-temperature burst ended, successful or not.
+    private var lastRawTemperatureAt: Date?
+    /// The ring has logged a temperature since the last burst, so the next logged heart rate starts one.
+    private var rawTemperatureDue = false
+    private var ringLoggedObserver: NSObjectProtocol?
+
+    /// Raw-temperature mode has no ring-side schedule to enable, so the ring's own log announcements
+    /// are the clock. The ring logs a temperature (`0x73 0x27`) ten seconds past each half hour — in the
+    /// middle of its own heart-rate measurement, which `a1 04` would interrupt (observed: the ring then
+    /// redoes it and logs it thirty seconds late). So that announcement only marks a burst as due; the
+    /// burst starts on the logged heart rate that follows (`0x73 0x01`, twelve seconds later), when the
+    /// optical sensor is free until the next five-minute mark. A logged heart rate also starts one when
+    /// no burst has run for a while. These arrive as BLE notifications, which also wake the app in the
+    /// background.
+    private func observeRingLoggedReadings() {
+        guard ringLoggedObserver == nil else { return }
+        ringLoggedObserver = NotificationCenter.default.addObserver(
+            forName: ColmiRawTemperature.ringLoggedReading, object: nil, queue: .main
+        ) { [weak self] note in
+            let subtype = (note.object as? NSNumber)?.uint8Value ?? 0
+            Task { @MainActor [weak self] in
+                await self?.takeScheduledRawTemperature(trigger: subtype)
+            }
+        }
+    }
+
+    private func takeScheduledRawTemperature(trigger subtype: UInt8) async {
+        // Off unless asked for, and never during a night-oxygen session: an unattended burst whose
+        // stop is lost leaves the ring unreachable until it is put on its charger.
+        guard ColmiRawTemperature.isAutoEnabled, !ColmiNightOxygen.isActive,
+              client.state == .connected else { return }
+        if subtype == ColmiCommandID.notifNewTemperature {
+            rawTemperatureDue = true
+            return
+        }
+        let sinceLast = lastRawTemperatureAt.map { Date().timeIntervalSince($0) } ?? .infinity
+        let due = (rawTemperatureDue && sinceLast >= ColmiRawTemperature.minimumAutoInterval)
+            || sinceLast >= ColmiRawTemperature.fallbackAutoInterval
+        guard due else { return }
+        // `a1 04` stops whatever the ring is measuring, so never start one over a sync or a measurement.
+        // A burst skipped here stays due and goes on the next logged heart rate, five minutes later.
+        guard !isSyncing, !workoutHRActive, vitalState(.temperature) != .measuring else { return }
+        rawTemperatureDue = false
+        // A BLE notification wakes a backgrounded app for only a few seconds; the burst needs about
+        // twelve. Ask for the time explicitly so a locked phone at night finishes it — and, above all,
+        // sends the stop, or the ring's sensor stays on. The burst itself is about six seconds.
+        let background = UIApplication.shared.beginBackgroundTask(withName: "colmi.rawTemperature")
+        defer {
+            if background != .invalid { UIApplication.shared.endBackgroundTask(background) }
+        }
+        await measureSpotVital(.temperature)
     }
 
     // MARK: - Actions
@@ -508,6 +613,7 @@ final class RingSyncCoordinator {
         if client.activeDeviceType == .rwfit,
            [hrState, spo2State, hrvState, bpState].contains(.measuring) { return nil }
         guard client.state == .connected else { hrState = .failed; return nil }
+        guard !nightOxygen.isRunning else { return nil }   // the night session owns the sensor
         hrState = .measuring
         // NOTE: do *not* clear `latestHRValue` — it's the live value the workout UI shows, so a new
         // measurement keeps the last reading on screen until a fresh one replaces it (no blanking to —).
@@ -573,6 +679,7 @@ final class RingSyncCoordinator {
         if client.activeDeviceType == .rwfit,
            [hrState, spo2State, hrvState, bpState].contains(.measuring) { return nil }
         guard client.state == .connected else { spo2State = .failed; return nil }
+        guard !nightOxygen.isRunning else { return nil }   // the night session owns the sensor
         spo2State = .measuring
         latestSpO2Value = nil
         measureNotWorn = false
@@ -662,16 +769,29 @@ final class RingSyncCoordinator {
         // run's `0x6A` stop tears down the ring's one realtime engine, ending the other run with it.
         guard ![hrState, spo2State, bpState].contains(.measuring),
               !spotVitalStates.values.contains(.measuring) else { return nil }
+        // The night session owns the sensor; a spot measurement would end its run and its own.
+        guard !nightOxygen.isRunning else { return nil }
         spotVitalStates[vital] = .measuring
         measureNotWorn = false
         spotVitalNoReading = nil
-        spotVitalWindow.begin(vital)
+        let rawBurst = vital == .temperature && ColmiRawTemperature.isEnabled
+        if rawBurst {
+            // A raw burst that cannot be stopped locks the ring up, so make sure the ring is still
+            // answering right before starting one.
+            guard await ringAnswers(within: ColmiRawTemperature.linkCheckTimeout),
+                  client.state == .connected else {
+                spotVitalStates[vital] = .failed
+                return nil
+            }
+        }
+        spotVitalWindow.begin(vital, burstSamples: engine.spotVitalBurstSamples(vital))
         engine.startSpotVital(vital)
 
         var aborted = false
+        var linkLost = false
         for _ in 0..<(Int(spotVitalMeasureSeconds) * 2) {   // 0.5 s granularity
             if Task.isCancelled || spotVitalNoReading == vital { aborted = true; break }
-            if client.state != .connected { aborted = true; break }
+            if client.state != .connected { aborted = true; linkLost = true; break }
             // A workout started inside the run and now wants the realtime engine back.
             if workoutHRActive { aborted = true; break }
             if spotVitalWindow.isSettled(at: Date()) { break }
@@ -684,6 +804,16 @@ final class RingSyncCoordinator {
         self.engine?.stopSpotVital(vital, settled: result)
         restartWorkoutHeartRateIfActive()
         spotVitalStates[vital] = result.map { .done(Int($0.rounded())) } ?? .failed
+        if rawBurst {
+            lastRawTemperatureAt = Date()
+            // Link lost mid-burst, or at the very moment of the stop: the ring is probably still
+            // measuring. A completed burst over a live link clears the warning.
+            if linkLost || client.state != .connected {
+                rawTemperatureInterrupted = true
+            } else if result != nil {
+                rawTemperatureInterrupted = false
+            }
+        }
         if let result {
             let now = Date()
             let event: PulseEvent
@@ -781,6 +911,10 @@ final class RingSyncCoordinator {
     // MARK: - Event handling
 
     private func handle(_ event: PulseEvent) {
+        if case let .batteryLevel(percent) = event {
+            lastBatteryPercent = percent
+            batteryReplies += 1
+        }
         if handleRWfit(event) { return }
         switch event {
         case let .heartRateSample(bpm, _):

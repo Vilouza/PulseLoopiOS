@@ -56,17 +56,48 @@ final class ColmiDriver: WearableDriver {
         return ingestNormal(data)
     }
 
+    /// Raw-oxygen mode: follows the `c5` sample stream (`ColmiRawOxygen`).
+    private var rawOxygen = ColmiRawOxygen.Tracker()
+    /// Night-oxygen mode: the same stream, kept second by second (`ColmiNightOxygen`).
+    private var nightOxygen = ColmiNightOxygen.Aggregator()
+
     private func ingestNormal(_ data: Data) -> [RingDecodedEvent] {
+        var rawOxygenEvents: [RingDecodedEvent] = []
+        if ColmiNightOxygen.isActive {
+            // The night session reads the stream itself and publishes one reading per clean run, so
+            // the per-measurement tracker stays out of it.
+            if let second = nightOxygen.observe(data) {
+                NotificationCenter.default.post(
+                    name: ColmiNightOxygen.secondNotification, object: nil, userInfo: ["second": second])
+            }
+            if data.first == ColmiRawOxygen.command { return [] }
+        } else if ColmiRawOxygen.isEnabled {
+            if let percent = rawOxygen.observe(data) {
+                rawOxygenEvents = [.spo2Result(value: percent, timestamp: Date())]
+            }
+            // The stream is 25 frames a second for the length of every optical measurement; nothing
+            // downstream wants them one by one.
+            if data.first == ColmiRawOxygen.command { return rawOxygenEvents }
+        }
         // History opcodes are day/paging-stateful — let the engine decode + advance the machine.
         if let op = data.first, ColmiSyncEngine.isHistoryOpcode(op) {
             return engine.handleHistoryFrame(data)
         }
         let events = decoder.decodeNormal(data)
+        // The ring announces each reading it logs (`0x73 <subtype>`). Raw-temperature mode uses those as
+        // its clock: the coordinator takes a raw burst when the ring logs a temperature.
+        if data.count == 16, data.first == ColmiCommandID.notification, ColmiRawTemperature.isEnabled {
+            let subtype = [UInt8](data)[1]
+            if subtype == ColmiCommandID.notifNewTemperature || subtype == ColmiCommandID.notifNewHR {
+                NotificationCenter.default.post(
+                    name: ColmiRawTemperature.ringLoggedReading, object: NSNumber(value: subtype))
+            }
+        }
         // Realtime HR keepalive is managed by the engine; let it observe realtime frames.
         if data.first == ColmiCommandID.realtimeHeartRate {
             engine.observedRealtimeHeartRate()
         }
-        return events
+        return events + rawOxygenEvents
     }
 
     /// Accumulate V2 notifications until a full `0xbc` frame (length + 6 bytes) is present, then decode.

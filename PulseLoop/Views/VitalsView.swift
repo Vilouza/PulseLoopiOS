@@ -41,6 +41,7 @@ struct VitalsView: View {
 
         return AnyView(ScrollView {
             VStack(alignment: .leading, spacing: 16) {
+                if coordinator.rawTemperatureInterrupted { rawTemperatureWarning }
                 measureRow(activeStore)
                 grid(activeStore)
             }
@@ -79,6 +80,30 @@ struct VitalsView: View {
         .sheet(item: Binding(get: { measuring.map(VitalsMeasuringItem.init) }, set: { measuring = $0?.kind })) { item in
             MeasurementSheet(kind: item.kind)
         })
+    }
+
+    // MARK: - Raw temperature warning
+
+    /// Shown after the link dropped during a raw-temperature burst (`ColmiRawTemperature`): the ring
+    /// did not get the stop, and only its charger brings it back.
+    private var rawTemperatureWarning: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Temperature reading interrupted")
+                .font(PulseFont.subheadline.weight(.semibold))
+                .foregroundStyle(PulseColors.textPrimary)
+            Text("""
+                The ring lost its connection during the reading. If its lights keep flashing or it \
+                will not reconnect, put it on its charger for ten seconds, then take it off.
+                """)
+                .font(.caption)
+                .foregroundStyle(PulseColors.textMuted)
+            Button("OK") { coordinator.dismissRawTemperatureWarning() }
+                .font(PulseFont.subheadline.weight(.semibold))
+                .tint(PulseColors.accent)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(14)
+        .background(PulseColors.accent.opacity(0.12), in: RoundedRectangle(cornerRadius: 14))
     }
 
     // MARK: - Measure row

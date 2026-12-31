@@ -47,6 +47,8 @@ enum ColmiCommandID {
     /// engine (QRing `StopHeartRateReq`, opcode 106).
     static let realtimeStop: UInt8 = 0x6a
     static let notification: UInt8 = 0x73
+    /// Factory raw-sensor stream — see `ColmiRawTemperature`.
+    static let rawSensor: UInt8 = 0xa1
     static let bigDataV2: UInt8 = 0xbc
     static let factoryReset: UInt8 = 0xff
 
@@ -58,6 +60,8 @@ enum ColmiCommandID {
     static let notifNewHR: UInt8 = 0x01
     static let notifNewSpo2: UInt8 = 0x03
     static let notifNewSteps: UInt8 = 0x04
+    /// The ring has just logged its half-hourly temperature; byte 2 is the converted value (`/10 + 20`).
+    static let notifNewTemperature: UInt8 = 0x27
     static let notifBattery: UInt8 = 0x0c
     static let notifLiveActivity: UInt8 = 0x12
 
