@@ -22,14 +22,26 @@ import Foundation
 /// ## What the mode does
 ///
 /// With the setting on, an on-demand temperature measurement uses a short raw burst instead of
-/// `0x69 0x0b`, the app takes one such burst after each half-hourly temperature the ring logs
-/// (`0x73 0x27`), and the ring's converted history is no longer imported — so the temperature series
+/// `0x69 0x0b`, and the ring's converted history is no longer imported — so the temperature series
 /// holds real skin readings only.
+///
+/// A second switch (`autoDefaultsKey`, off by default) also takes one burst after each half-hourly
+/// temperature the ring logs (`0x73 0x27`). It is off by default for a reason found on hardware: if
+/// the Bluetooth link drops during a burst, the stop never reaches the ring. The ring then keeps its
+/// sensor on, LEDs flashing, and **accepts no new connection until it is put on its charger**
+/// (reproduced on purpose: 98 s of failed reconnections, success only on the charger). Unattended
+/// bursts at night, when the link drops most, are therefore a bad trade. The burst is also kept as
+/// short as the sensor allows, to narrow that window.
 enum ColmiRawTemperature {
     /// `UserDefaults` / `@AppStorage` key of the opt-in switch. Off by default.
     static let defaultsKey = "colmiRawTemperatureEnabled"
 
     static var isEnabled: Bool { UserDefaults.standard.bool(forKey: defaultsKey) }
+
+    /// Key of the "also measure automatically" switch. Off by default; only read while `isEnabled`.
+    static let autoDefaultsKey = "colmiRawTemperatureAutoEnabled"
+
+    static var isAutoEnabled: Bool { isEnabled && UserDefaults.standard.bool(forKey: autoDefaultsKey) }
 
     // `0xa1` sub-commands (first parameter byte).
     static let stopFrames: UInt8 = 0x02
@@ -40,12 +52,16 @@ enum ColmiRawTemperature {
     static let temperatureFrame: UInt8 = 0x05
     static let refusedFrame: UInt8 = 0xff
 
-    /// Readings a burst collects before it settles: one a second, so about ten seconds.
-    static let burstSamples = 10
+    /// Readings a burst collects before it settles: one a second, so about five seconds. The value is
+    /// stable from the second or third reading (ten bursts of ten readings on an R21).
+    static let burstSamples = 5
     /// The first readings can be stale (kept from the previous session) or zero.
     static let skippedSamples = 2
     /// How many of the last readings the settled value is the median of.
-    static let settledOver = 4
+    static let settledOver = 3
+    /// How long the ring gets to answer a battery request before a burst is started. No answer means
+    /// the link is already failing, and a burst started on it could never be stopped.
+    static let linkCheckTimeout: TimeInterval = 3
 
     /// Skin, not body: a cold finger reads in the mid-twenties.
     static let plausibleRange: ClosedRange<Double> = 15...45

@@ -58,10 +58,20 @@ final class ColmiDriver: WearableDriver {
 
     /// Raw-oxygen mode: follows the `c5` sample stream (`ColmiRawOxygen`).
     private var rawOxygen = ColmiRawOxygen.Tracker()
+    /// Night-oxygen mode: the same stream, kept second by second (`ColmiNightOxygen`).
+    private var nightOxygen = ColmiNightOxygen.Aggregator()
 
     private func ingestNormal(_ data: Data) -> [RingDecodedEvent] {
         var rawOxygenEvents: [RingDecodedEvent] = []
-        if ColmiRawOxygen.isEnabled {
+        if ColmiNightOxygen.isActive {
+            // The night session reads the stream itself and publishes one reading per clean run, so
+            // the per-measurement tracker stays out of it.
+            if let second = nightOxygen.observe(data) {
+                NotificationCenter.default.post(
+                    name: ColmiNightOxygen.secondNotification, object: nil, userInfo: ["second": second])
+            }
+            if data.first == ColmiRawOxygen.command { return [] }
+        } else if ColmiRawOxygen.isEnabled {
             if let percent = rawOxygen.observe(data) {
                 rawOxygenEvents = [.spo2Result(value: percent, timestamp: Date())]
             }

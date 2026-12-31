@@ -28,6 +28,7 @@ struct MeasurementSettingsView: View {
     /// Applies immediately (not part of the Save draft): it changes how the app measures, not a ring setting.
     @AppStorage(ColmiRawTemperature.defaultsKey) private var rawTemperature = false
     @AppStorage(ColmiRawOxygen.defaultsKey) private var rawOxygen = false
+    @AppStorage(ColmiRawTemperature.autoDefaultsKey) private var rawTemperatureAuto = false
 
     private var capabilities: Set<WearableCapability> {
         MetricsService.activeCapabilities(context: modelContext, ble: ble)
@@ -83,16 +84,23 @@ struct MeasurementSettingsView: View {
             SettingsGroup(
                 header: String(localized: "Raw sensor readings"),
                 footer: String(localized: """
-                    Temperature: reads the sensor directly instead of the ring's converted value, on \
-                    demand and each time the ring logs a temperature. Blood oxygen: records the value \
-                    before the ring's own filtering, each time the ring measures it and on demand. Both \
-                    only work while the ring is connected, and the ring's own history for that metric is \
-                    no longer imported. Reconnect the ring after changing these. Verified on Yawell R21 only.
+                    Temperature: reads the sensor directly instead of the ring's converted value, when \
+                    you tap Measure Temp. The automatic option also takes a reading every half hour; \
+                    leave it off unless you need it, because a reading cut short by a lost connection \
+                    leaves the ring unreachable until it is put on its charger. Blood oxygen: records \
+                    the value before the ring's own filtering, each time the ring measures it and on \
+                    demand. Both only work while the ring is connected, and the ring's own history for \
+                    that metric is no longer imported. Close and reopen the app after changing these. \
+                    Verified on Yawell R21 only.
                     """)
             ) {
                 FormToggleRow(title: String(localized: "Raw skin temperature"), isOn: $rawTemperature)
+                if rawTemperature {
+                    FormToggleRow(title: String(localized: "Also measure every 30 min"), isOn: $rawTemperatureAuto)
+                }
                 FormToggleRow(title: String(localized: "Raw blood oxygen (SpO₂)"), isOn: $rawOxygen)
             }
+            NightOxygenCard(session: coordinator.nightOxygen, connected: ble.state == .connected)
         }
 
         PrimaryButton(title: String(localized: "Save & sync to ring"), systemImage: "checkmark") { save() }
