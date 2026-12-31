@@ -188,3 +188,29 @@ enum WorkoutLAColors {
             : String(format: "%.2f km", meters / 1000)
     }
 }
+
+// MARK: - Night oxygen Live Activity
+
+/// Lock Screen summary of a night-oxygen session (back-to-back unfiltered SpO2 on QRing-family
+/// rings). Lives in this file because it is the one already compiled into both the app and the
+/// Live Activity extension.
+struct NightOxygenActivityAttributes: ActivityAttributes {
+    public struct ContentState: Codable, Hashable {
+        var startedAt: Date
+        /// Set once the session has been stopped.
+        var endedAt: Date?
+        /// The ring is disconnected or busy; nothing is being measured right now.
+        var waiting: Bool
+        var lastValue: Int?
+        var lastAt: Date?
+        /// Readings kept so far, and how they spread.
+        var kept: Int
+        var lowest: Int?
+        var atOrBelow90: Int
+        var between91And94: Int
+        /// Ring battery, percent.
+        var battery: Int?
+    }
+
+    var startedAt: Date
+}

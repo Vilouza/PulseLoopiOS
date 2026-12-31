@@ -48,6 +48,24 @@ final class NightOxygenSession {
     private var run: ColmiNightOxygen.Run?
     private var file: FileHandle?
     private var rawFile: FileHandle?
+    private let liveActivity = NightOxygenLiveActivityService()
+
+    /// What the Lock Screen card shows.
+    private var activityState: NightOxygenActivityAttributes.ContentState {
+        let values = readings.map(\.value)
+        return NightOxygenActivityAttributes.ContentState(
+            startedAt: startedAt ?? Date(),
+            endedAt: endedAt,
+            waiting: waitingForRing,
+            lastValue: lastReading?.value,
+            lastAt: lastReading?.at,
+            kept: values.count,
+            lowest: values.min(),
+            atOrBelow90: values.filter { $0 <= 90 }.count,
+            between91And94: values.filter { (91...94).contains($0) }.count,
+            battery: batteryNow
+        )
+    }
     private var lastBatteryRequestAt = Date.distantPast
 
     func start() {
@@ -72,6 +90,7 @@ final class NightOxygenSession {
         // The phone is on its charger for the night; keeping the screen from auto-locking keeps the
         // app in the foreground, where nothing suspends the sequencing. Locking by hand still works.
         UIApplication.shared.isIdleTimerDisabled = true
+        liveActivity.start(activityState)
 
         observer = NotificationCenter.default.addObserver(
             forName: ColmiNightOxygen.secondNotification, object: nil, queue: .main
@@ -99,6 +118,7 @@ final class NightOxygenSession {
         let summary = self.summary
         note("stopped readings=\(summary.count) discarded=\(discardedRuns) empty=\(emptyRuns) "
             + "battery=\(batteryNow.map(String.init) ?? "?")")
+        liveActivity.end(activityState)
         try? file?.close()
         file = nil
         try? rawFile?.close()
@@ -112,16 +132,22 @@ final class NightOxygenSession {
         var hasRun = false
         while isRunning, !Task.isCancelled {
             guard hooks.isReady() else {
-                if !waitingForRing { note("waiting for the ring") }
-                waitingForRing = true
+                if !waitingForRing {
+                    note("waiting for the ring")
+                    waitingForRing = true
+                    liveActivity.update(activityState, now: true)
+                }
                 // Whatever interrupted a night in progress may have left the sensor unsettled. A wait
                 // before the very first run is only the app finishing its connection work.
                 if hasRun { previousDisturbed = true }
                 await pause(2)
                 continue
             }
-            if waitingForRing { note("ring ready") }
-            waitingForRing = false
+            if waitingForRing {
+                note("ring ready")
+                waitingForRing = false
+                liveActivity.update(activityState, now: true)
+            }
             checkBattery()
 
             let started = Date()
@@ -162,6 +188,7 @@ final class NightOxygenSession {
         readings.append(reading)
         lastReading = reading
         note("run value=\(value)")
+        liveActivity.update(activityState)
         Task { await PulseEventBus.shared.publish(.spo2Result(value: value, timestamp: at)) }
     }
 

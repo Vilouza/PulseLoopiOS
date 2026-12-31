@@ -15,5 +15,6 @@ struct PulseLoopLiveActivityBundle: WidgetBundle {
         // so the bundle registers cleanly (a failing template widget can take the whole
         // bundle — including the Live Activity — down with it).
         WorkoutLiveActivityWidget()
+        NightOxygenLiveActivityWidget()
     }
 }
