@@ -384,7 +384,16 @@ final class RingSyncCoordinator {
     /// charger. Shown on the Vitals tab until dismissed or until a burst completes.
     private(set) var rawTemperatureInterrupted = false
 
-    func dismissRawTemperatureWarning() { rawTemperatureInterrupted = false }
+    /// Set when a raw-temperature burst was refused because the link came back too recently: how many
+    /// seconds are left to wait. Shown on the Vitals tab like the warning above.
+    private(set) var rawTemperatureWaitSeconds: Int?
+    /// When the current connection's startup began; nil before the first one.
+    private var connectedSince: Date?
+
+    func dismissRawTemperatureWarning() {
+        rawTemperatureInterrupted = false
+        rawTemperatureWaitSeconds = nil
+    }
 
     // MARK: - Scheduled raw temperature (Colmi / Yawell)
 
@@ -448,6 +457,7 @@ final class RingSyncCoordinator {
     /// persisted measurement config is pushed into the engine first so the connect handshake reflects
     /// it (the engine emits the commands itself, so we don't double-send here).
     func runStartupSequence() {
+        connectedSince = Date()
         if let device = DeviceRepository.current(context: context) {
             let config = MeasurementConfigRepository.configOrDefault(deviceId: device.id, context: context)
             engine?.setMeasurementSettings(config.asSettings)
@@ -776,6 +786,15 @@ final class RingSyncCoordinator {
         spotVitalNoReading = nil
         let rawBurst = vital == .temperature && ColmiRawTemperature.isEnabled
         if rawBurst {
+            // A link that has just come back is the one most likely to drop again (observed: four drops
+            // in five minutes, then a fifth one second into a burst). Wait until it has held a while.
+            let held = connectedSince.map { Date().timeIntervalSince($0) } ?? 0
+            if held < ColmiRawTemperature.minimumLinkAge {
+                rawTemperatureWaitSeconds = Int((ColmiRawTemperature.minimumLinkAge - held).rounded(.up))
+                spotVitalStates[vital] = .failed
+                return nil
+            }
+            rawTemperatureWaitSeconds = nil
             // A raw burst that cannot be stopped locks the ring up, so make sure the ring is still
             // answering right before starting one.
             guard await ringAnswers(within: ColmiRawTemperature.linkCheckTimeout),

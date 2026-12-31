@@ -62,6 +62,9 @@ enum ColmiRawTemperature {
     /// How long the ring gets to answer a battery request before a burst is started. No answer means
     /// the link is already failing, and a burst started on it could never be stopped.
     static let linkCheckTimeout: TimeInterval = 3
+    /// A burst is refused until the connection has held this long. Drops come in clusters, and a drop
+    /// during a burst leaves the ring unreachable until it is put on its charger.
+    static let minimumLinkAge: TimeInterval = 120
 
     /// Skin, not body: a cold finger reads in the mid-twenties.
     static let plausibleRange: ClosedRange<Double> = 15...45
