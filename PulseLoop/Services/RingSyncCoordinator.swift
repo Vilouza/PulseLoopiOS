@@ -351,6 +351,8 @@ final class RingSyncCoordinator {
         // A session cannot outlive the app: clear the flag a killed app may have left behind, or the
         // driver would keep the sample stream away from the ordinary raw-oxygen tracker.
         UserDefaults.standard.set(false, forKey: ColmiNightOxygen.activeDefaultsKey)
+        // Likewise its clock shift: the ring gets the real time back at the next connection.
+        ColmiNightClock.setShift(0)
         nightOxygen.hooks = NightOxygenSession.Hooks(
             isReady: { [weak self] in
                 guard let self else { return false }
@@ -362,7 +364,11 @@ final class RingSyncCoordinator {
             startMeasurement: { [weak self] in self?.engine?.startSpO2() },
             stopMeasurement: { [weak self] in self?.engine?.stopSpO2() },
             requestBattery: { [weak self] in self?.engine?.requestBattery() },
-            battery: { [weak self] in self?.lastBatteryPercent }
+            battery: { [weak self] in self?.lastBatteryPercent },
+            setClock: { [weak self] in
+                guard let self, self.client.state == .connected else { return }
+                self.engine?.resyncTime()
+            }
         )
     }
 

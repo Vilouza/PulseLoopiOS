@@ -147,6 +147,8 @@ enum RingEventBridge {
         now: Date
     ) -> [PulseEvent] {
         guard isPlausible(kind: kind, value: value) else { return [] }
+        // A ring whose clock ran ahead for a night session stamped that night's samples ahead too.
+        let timestamp = ColmiNightClock.phoneDate(forRingDate: timestamp, now: now) ?? timestamp
         guard isWithinHistoryWindow(timestamp, now: now) else { return [] }
         return [.historyMeasurement(kind: kind, value: value, timestamp: timestamp)]
     }

@@ -19,6 +19,8 @@ final class NightOxygenSession {
         var stopMeasurement: () -> Void = {}
         var requestBattery: () -> Void = {}
         var battery: () -> Int? = { nil }
+        /// Send the ring its clock (`ColmiNightClock.ringDate()`).
+        var setClock: () -> Void = {}
     }
 
     var hooks = Hooks()
@@ -87,6 +89,7 @@ final class NightOxygenSession {
         batteryNow = batteryAtStart
         lastBatteryRequestAt = .distantPast
         openFile()
+        keepClockSafe()
         // The phone is on its charger for the night; keeping the screen from auto-locking keeps the
         // app in the foreground, where nothing suspends the sequencing. Locking by hand still works.
         UIApplication.shared.isIdleTimerDisabled = true
@@ -111,6 +114,11 @@ final class NightOxygenSession {
         observer = nil
         UserDefaults.standard.set(false, forKey: ColmiNightOxygen.activeDefaultsKey)
         hooks.stopMeasurement()
+        // Back to the real time. A ring out of reach gets it at its next connection.
+        if ColmiNightClock.setShift(0) {
+            note("ring clock back to real time")
+            hooks.setClock()
+        }
         run = nil
         waitingForRing = false
         UIApplication.shared.isIdleTimerDisabled = false
@@ -149,6 +157,7 @@ final class NightOxygenSession {
                 liveActivity.update(activityState, now: true)
             }
             checkBattery()
+            keepClockSafe()
 
             let started = Date()
             hasRun = true
@@ -167,6 +176,15 @@ final class NightOxygenSession {
             run = nil
             await pause(1)
         }
+    }
+
+    /// Keeps the ring's clock on the hours where it does not drop the link (`ColmiNightClock`).
+    private func keepClockSafe() {
+        let now = Date()
+        let shift = ColmiNightClock.shiftNeeded(at: now, current: ColmiNightClock.activeShift)
+        guard ColmiNightClock.setShift(shift, at: now) else { return }
+        note("ring clock ahead by \(Int(shift / 60)) min")
+        hooks.setClock()
     }
 
     private func pause(_ seconds: Double) async {

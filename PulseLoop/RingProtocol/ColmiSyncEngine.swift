@@ -71,7 +71,8 @@ final class ColmiSyncEngine: RingSyncEngine {
     func runStartup() {
         // Connect-time settings handshake (no history yet — history is on-demand via startHistorySync).
         writer?.enqueue(Data(encoder.phoneName()))
-        writer?.enqueue(Data(encoder.setDateTime()))
+        // Ahead of the real time during a night session (`ColmiNightClock`), the real time otherwise.
+        writer?.enqueue(Data(encoder.setDateTime(date: ColmiNightClock.ringDate())))
         writer?.enqueue(Data(userPreferencesCommand()))
         writer?.enqueue(Data(encoder.battery()))
         writer?.enqueue(Data(encoder.readPref(ColmiCommandID.autoHRPref)))
@@ -482,6 +483,12 @@ final class ColmiSyncEngine: RingSyncEngine {
     /// reply is decoded to a `.batteryLevel` event by the driver like any other.
     func requestBattery() {
         writer?.enqueue(Data(encoder.battery()))
+    }
+
+    /// Set the ring's clock again: after the phone's clock changed, and when a night session moves the
+    /// ring's clock ahead or back (`ColmiNightClock`).
+    func resyncTime() {
+        writer?.enqueue(Data(encoder.setDateTime(date: ColmiNightClock.ringDate())))
     }
 
     // Colmi has no instant single-SpO2 reading; SpO2 is an all-day background metric. A "spot" SpO2
