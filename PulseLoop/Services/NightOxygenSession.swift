@@ -197,15 +197,17 @@ final class NightOxygenSession {
             note("run empty")
             return
         }
-        if run.isDisturbed || afterDisturbedRun {
+        // Only a run the ring interrupted is dropped. The run after one was dropped too at first; over
+        // a full night those 83 runs read the same as the kept ones, so it is kept and only marked.
+        if run.isDisturbed {
             discardedRuns += 1
-            note("run discarded value=\(value) disturbed=\(run.isDisturbed) afterDisturbed=\(afterDisturbedRun)")
+            note("run discarded value=\(value) disturbed=true afterDisturbed=\(afterDisturbedRun)")
             return
         }
         let reading = ColmiNightOxygen.Reading(at: at, value: value)
         readings.append(reading)
         lastReading = reading
-        note("run value=\(value)")
+        note(afterDisturbedRun ? "run value=\(value) afterDisturbed=true" : "run value=\(value)")
         liveActivity.update(activityState)
         Task { await PulseEventBus.shared.publish(.spo2Result(value: value, timestamp: at)) }
     }
